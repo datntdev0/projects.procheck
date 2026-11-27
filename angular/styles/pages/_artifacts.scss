@@ -42,7 +42,7 @@
   .banner pc-icon { color: var(--warning-fg); }
 
   // rendered document
-  .adoc { display: block; max-width: 780px; margin: 0 auto; padding: var(--space-8) var(--space-10) var(--space-16); font-size: 14px; line-height: 1.7; color: var(--fg-default); }
+  .adoc { display: block; max-width: 1080px; margin: 0 auto; padding: var(--space-8) var(--space-10) var(--space-16); font-size: 14px; line-height: 1.7; color: var(--fg-default); }
 
   @container canvas (max-width: 820px) {
     .ar { grid-template-columns: 220px minmax(0, 1fr); }
