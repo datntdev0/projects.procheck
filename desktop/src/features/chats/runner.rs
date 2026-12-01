@@ -324,7 +324,7 @@ pub fn run_cli(run: &CliRun<'_>, attach: &mut dyn FnMut(Arc<KillSwitch>), emit: 
         Err(e) => return Execution::failed(e),
     };
     let args = match run.agent {
-        AgentId::Claude => claude::args(run.model, run.session, run.access),
+        AgentId::Claude => claude::args(run.model, run.session, run.access, run.cwd),
         AgentId::Codex => codex::args(run.model, run.session, run.access),
     };
     let child = match process::spawn_streaming(&bin, &args, &launch, run.prompt) {

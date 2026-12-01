@@ -113,7 +113,7 @@ Sau **mọi** phiên agent (thành công, lỗi hay bị dừng), Procheck chạ
 - Hàm dùng chung (ví dụ `features/agents/run.rs`): spawn CLI với home Procheck, cwd, model, quyền tool, prompt; stream signal; kill switch. Chat runner gọi lại hàm này, hành vi chat không đổi.
 - Parser thêm `Signal::Tool { name, path }` từ các event `tool_use` (Claude: `assistant` / `content_block_start`; Codex: event command / file change), để UI hiện "đang đọc / đang ghi …".
 - Quyền mới `ToolAccess::Agent { write_dir }`:
-  - **Claude**: `--tools Read,Glob,Grep,Write,Edit` + `--allowedTools "Read,Glob,Grep,Write(artifacts/initial/**),Edit(artifacts/initial/**)"`, không có Bash / Web. Ghi ngoài `artifacts/initial/` sẽ bị từ chối.
+  - **Claude**: `--tools Read,Glob,Grep,Write,Edit,Bash` + `--allowedTools "Read,Glob,Grep,Bash,Edit(//c/<project>/artifacts/initial/**)"`, không có Web. Rule dùng đường dẫn tuyệt đối (rule tương đối bị `cd` trong Bash làm lệch) và `Edit(...)` áp dụng cho cả Write. Thêm `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1`. Ghi ngoài `artifacts/initial/` sẽ bị từ chối.
   - **Codex**: `--sandbox workspace-write`, cwd = thư mục project (ghi được trong cả project).
   - Lớp chặn trên CLI chỉ là lớp đầu. Lớp phát hiện là bước kiểm tra bằng git sau phiên (mục 4.1b), áp dụng như nhau cho cả hai CLI.
 - Mỗi phiên là **session mới**, cwd = thư mục project, model lấy từ `.procheck\settings.json` (`cli`, `model`), không có thì dùng model mặc định trong App settings.

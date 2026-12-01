@@ -2,6 +2,7 @@
 //! `system/init` (session, model) · `stream_event` text deltas · `assistant` (whole message) ·
 //! `rate_limit_event` (5-hour / weekly utilization, a 0–1 fraction) · `result` (usage, context window, cost).
 use std::collections::HashSet;
+use std::path::Path;
 
 use serde_json::Value;
 
@@ -18,11 +19,11 @@ const AGENT_TOOLS: &str = "Read,Glob,Grep,Write,Edit,Bash";
 const TOOL_TARGETS: [&str; 4] = ["file_path", "path", "pattern", "command"];
 const BLOCK_SEPARATOR: &str = "\n\n";
 
-pub fn args(model: Option<&str>, session_id: Option<&str>, access: ToolAccess) -> Vec<String> {
+pub fn args(model: Option<&str>, session_id: Option<&str>, access: ToolAccess, cwd: &Path) -> Vec<String> {
     let mut args: Vec<String> = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
         .map(String::from)
         .into();
-    args.extend(tool_args(access));
+    args.extend(tool_args(access, cwd));
     args.push("--strict-mcp-config".into());
     if let Some(model) = model {
         args.extend(["--model".into(), model.into()]);
@@ -33,22 +34,35 @@ pub fn args(model: Option<&str>, session_id: Option<&str>, access: ToolAccess) -
     args
 }
 
-fn tool_args(access: ToolAccess) -> Vec<String> {
+fn tool_args(access: ToolAccess, cwd: &Path) -> Vec<String> {
     let list: Vec<String> = match access {
         ToolAccess::None => vec!["--tools".into(), String::new()],
         ToolAccess::ProjectFiles => ["--tools", PROJECT_TOOLS, "--allowedTools", PROJECT_TOOLS, "--permission-mode", "acceptEdits"]
             .map(String::from)
             .into(),
         // No `acceptEdits`: in a non-interactive run every tool use the rules do not allow is denied,
-        // so writes outside `write_dir` fail.
+        // so writes outside `write_dir` fail. The rule is absolute: a relative one follows the shell's
+        // `cd`, and `Edit` rules also cover `Write`.
         ToolAccess::Agent { write_dir } => vec![
             "--tools".into(),
             AGENT_TOOLS.into(),
             "--allowedTools".into(),
-            format!("Read,Glob,Grep,Bash,Write({write_dir}/**),Edit({write_dir}/**)"),
+            format!("Read,Glob,Grep,Bash,Edit({}/{write_dir}/**)", rule_path(cwd)),
         ],
     };
     list
+}
+
+/// An absolute path in Claude Code's rule syntax: `//` then the POSIX form (`C:\a` → `//c/a`).
+fn rule_path(path: &Path) -> String {
+    let text = path.display().to_string().replace('\\', "/");
+    let text = text.strip_prefix("//?/").unwrap_or(&text).trim_end_matches('/');
+    match text.as_bytes() {
+        [drive, b':', rest @ ..] if drive.is_ascii_alphabetic() => {
+            format!("//{}{}", char::from(drive.to_ascii_lowercase()), String::from_utf8_lossy(rest))
+        }
+        _ => format!("/{text}"),
+    }
 }
 
 #[derive(Debug, Default)]
@@ -268,20 +282,22 @@ mod tests {
         (signals, turn.finish())
     }
 
+    const PROJECT_DIR: &str = r"C:\Data\black-creek";
+
     #[test]
     fn args_resume_the_session_and_disable_tools() {
-        let first = args(None, None, ToolAccess::None);
+        let first = args(None, None, ToolAccess::None, Path::new(PROJECT_DIR));
         assert!(first.windows(2).any(|w| w == ["--tools", ""]));
         assert!(!first.contains(&"--permission-mode".to_owned()));
         assert!(!first.contains(&"--resume".to_owned()));
-        let next = args(Some("haiku"), Some("ses-1"), ToolAccess::None);
+        let next = args(Some("haiku"), Some("ses-1"), ToolAccess::None, Path::new(PROJECT_DIR));
         assert!(next.windows(2).any(|w| w == ["--model", "haiku"]));
         assert!(next.windows(2).any(|w| w == ["--resume", "ses-1"]));
     }
 
     #[test]
     fn project_chats_may_read_edit_and_run_commands() {
-        let args = args(None, None, ToolAccess::ProjectFiles);
+        let args = args(None, None, ToolAccess::ProjectFiles, Path::new(PROJECT_DIR));
         assert!(args.windows(2).any(|w| w == ["--tools", PROJECT_TOOLS]));
         assert!(args.windows(2).any(|w| w == ["--allowedTools", PROJECT_TOOLS]));
         assert!(args.windows(2).any(|w| w == ["--permission-mode", "acceptEdits"]));
@@ -290,11 +306,18 @@ mod tests {
 
     #[test]
     fn artifact_agents_may_run_commands_but_write_only_their_folder() {
-        let args = args(None, None, ToolAccess::Agent { write_dir: "artifacts/initial" });
+        let args = args(None, None, ToolAccess::Agent { write_dir: "artifacts/initial" }, Path::new(PROJECT_DIR));
         assert!(args.windows(2).any(|w| w == ["--tools", AGENT_TOOLS]));
         assert!(args.windows(2).any(|w| w[0] == "--allowedTools"
-            && w[1] == "Read,Glob,Grep,Bash,Write(artifacts/initial/**),Edit(artifacts/initial/**)"));
+            && w[1] == "Read,Glob,Grep,Bash,Edit(//c/Data/black-creek/artifacts/initial/**)"));
         assert!(!args.contains(&"--permission-mode".to_owned()));
+    }
+
+    #[test]
+    fn rule_paths_are_absolute_in_posix_form() {
+        assert_eq!(rule_path(Path::new(r"C:\Users\me\Data.Procheck\p\")), "//c/Users/me/Data.Procheck/p");
+        assert_eq!(rule_path(Path::new(r"\\?\D:\work\p")), "//d/work/p");
+        assert_eq!(rule_path(Path::new("/home/me/p")), "//home/me/p");
     }
 
     #[test]

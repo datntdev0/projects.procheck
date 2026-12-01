@@ -205,10 +205,14 @@ pub(crate) fn require_binary(agent: AgentId) -> Result<PathBuf, AgentError> {
 
 /// Environment of every CLI run: the CLI home, no credentials inherited from the user's environment,
 /// the downloaded git first on `PATH`, and no self-update (the version is the one Procheck pins).
-/// Claude Code also gets the Git Bash it needs on Windows.
+/// Claude Code also gets the Git Bash it needs on Windows, and its shell goes back to the working
+/// folder after every command, so a `cd` does not move the folder that relative paths start from.
 pub(crate) fn launch<'a>(agent: AgentId, home: &Path, cwd: Option<&'a Path>) -> Result<Launch<'a>, AgentError> {
     fs::create_dir_all(home).map_err(|e| AgentError::Failed(format!("could not create {}: {e}", home.display())))?;
     let mut env = vec![(agent.home_var(), home.as_os_str().to_owned())];
+    if agent == AgentId::Claude {
+        env.push(("CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR", "1".into()));
+    }
     if let Some(layout) = tools::layout() {
         env.push(("PATH", path_with_git(layout.git_cmd_dir())));
         if agent == AgentId::Claude {
@@ -671,6 +675,7 @@ mod tests {
 
         assert!(home.is_dir());
         assert!(launch.env.contains(&("CLAUDE_CONFIG_DIR", home.as_os_str().to_owned())));
+        assert!(launch.env.contains(&("CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR", "1".into())));
         assert!(launch.unset.contains(&"ANTHROPIC_API_KEY"));
         fs::remove_dir_all(dir).unwrap();
     }
