@@ -1,8 +1,10 @@
 //! Artifacts of the Initial phase: Markdown files an AI agent writes into
 //! `<project dir>\artifacts\initial\<artifact id>\`. The project directory is a git repository, so
 //! the versions of a file are its commits (`history`), `catalog` lists the files with their review
-//! status, `prompt` builds the instructions of an agent run and `generate` runs it.
+//! status, `prompt` builds the instructions of an agent run, `generate` runs it and `check` finds
+//! what a completed run left out.
 pub mod catalog;
+pub mod check;
 pub mod generate;
 pub mod history;
 pub mod prompt;

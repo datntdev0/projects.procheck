@@ -66,6 +66,11 @@ export interface ArtifactContent {
   content: string;
 }
 
+/** A gap in the output of a completed run; mirrors `OutputIssue` in desktop/src/features/projects/artifacts/check.rs. */
+export type OutputIssue =
+  | { kind: 'missing'; artifactId: string; name: string; folder: string }
+  | { kind: 'empty'; path: string };
+
 /** Something the user should look at after a run; the UI words each code in its own language. */
 export type GenerateWarning =
   /** Changes outside `artifacts/initial/` (`paths` capped, `more` = the rest). Never restored automatically. */
@@ -73,7 +78,9 @@ export type GenerateWarning =
   /** A large (gitignored) source changed or was removed. */
   | { code: 'largeSourceChanged'; paths: string[]; more: number }
   /** Completed without changing any file (the step is not marked generated). */
-  | { code: 'noChanges' };
+  | { code: 'noChanges' }
+  /** Gaps left after the agent was asked (in the same session) to fill them. */
+  | { code: 'incompleteOutput'; issues: OutputIssue[] };
 
 export type GenerateOutcome = 'completed' | 'stopped' | 'failed';
 
@@ -97,6 +104,8 @@ export type GenerateEvent =
   | { type: 'started'; runId: string; stepId: string }
   | { type: 'activity'; tool: string; path: string | null }
   | { type: 'text'; text: string }
+  /** The output had gaps; the session is resumed with them. */
+  | { type: 'followUp'; attempt: number; issues: OutputIssue[] }
   | { type: 'finished'; result: GenerateResult };
 
 /** Error codes of `artifacts_generate` that reject before the run starts (`DesktopIpcError.code`). */

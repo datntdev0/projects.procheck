@@ -142,6 +142,10 @@ export class ArtifactsStore {
       case 'text':
         this.patchRun(id, { text: this.latestLine(id, event.text) });
         break;
+      case 'followUp':
+        this.buffers.delete(id);
+        this.patchRun(id, { activity: null, text: this.i18n.t('gen.followup', { n: event.issues.length }) });
+        break;
       case 'finished':
         this.finish(id, event.result);
         break;

@@ -3,12 +3,15 @@
 //! earlier steps. The wording around them is in `resources/prompts/generate-step.{vi,en}.md`.
 use super::INITIAL_DIR;
 use super::catalog::{ArtifactFile, ReviewStatus};
+use super::check::OutputIssue;
 use crate::features::projects::DocumentLanguage;
 use crate::features::projects::customization::PhaseCustomization;
 use crate::features::projects::sources::catalog::SourceRecord;
 
 const TEMPLATE_VI: &str = include_str!("../../../../resources/prompts/generate-step.vi.md");
 const TEMPLATE_EN: &str = include_str!("../../../../resources/prompts/generate-step.en.md");
+const FOLLOW_UP_VI: &str = include_str!("../../../../resources/prompts/generate-followup.vi.md");
+const FOLLOW_UP_EN: &str = include_str!("../../../../resources/prompts/generate-followup.en.md");
 
 /// Wording that is filled into the prompt, per document language.
 struct Words {
@@ -17,6 +20,8 @@ struct Words {
     no_template: &'static str,
     uncommitted: &'static str,
     statuses: [&'static str; 3],
+    missing: &'static str,
+    empty: &'static str,
 }
 
 const VI: Words = Words {
@@ -25,6 +30,8 @@ const VI: Words = Words {
     no_template: "không có mẫu, hãy tự chọn cấu trúc phù hợp",
     uncommitted: "chưa commit",
     statuses: ["Nháp", "Đang review", "Đã duyệt"],
+    missing: "- {name}: chưa có file .md nào trong {folder}/",
+    empty: "- {path}: file rỗng",
 };
 
 const EN: Words = Words {
@@ -33,7 +40,16 @@ const EN: Words = Words {
     no_template: "no template: choose a fitting structure",
     uncommitted: "uncommitted",
     statuses: ["Draft", "In review", "Approved"],
+    missing: "- {name}: no .md file in {folder}/ yet",
+    empty: "- {path}: the file is empty",
 };
+
+fn words_of(language: DocumentLanguage) -> &'static Words {
+    match language {
+        DocumentLanguage::Vi => &VI,
+        DocumentLanguage::En => &EN,
+    }
+}
 
 /// Display name of an Initial step in the document language.
 pub fn step_name(language: DocumentLanguage, step_id: &str) -> &str {
@@ -60,10 +76,7 @@ pub struct PromptInput<'a> {
 }
 
 pub fn build(input: &PromptInput<'_>) -> String {
-    let words = match input.language {
-        DocumentLanguage::Vi => &VI,
-        DocumentLanguage::En => &EN,
-    };
+    let words = words_of(input.language);
     let template = match input.language {
         DocumentLanguage::Vi => TEMPLATE_VI,
         DocumentLanguage::En => TEMPLATE_EN,
@@ -105,6 +118,24 @@ pub fn build(input: &PromptInput<'_>) -> String {
             ("previous", &previous),
         ],
     )
+}
+
+/// The message that resumes the session of a run whose output has gaps.
+pub fn follow_up(language: DocumentLanguage, issues: &[OutputIssue]) -> String {
+    let words = words_of(language);
+    let template = match language {
+        DocumentLanguage::Vi => FOLLOW_UP_VI,
+        DocumentLanguage::En => FOLLOW_UP_EN,
+    };
+    let lines = list(issues.iter().map(|issue| issue_line(issue, words)), words);
+    fill(template, &[("issues", &lines)])
+}
+
+fn issue_line(issue: &OutputIssue, words: &Words) -> String {
+    match issue {
+        OutputIssue::Missing { name, folder, .. } => fill(words.missing, &[("name", name), ("folder", folder)]),
+        OutputIssue::Empty { path } => fill(words.empty, &[("path", path)]),
+    }
 }
 
 fn existing_line(file: &ArtifactFile, words: &Words) -> String {

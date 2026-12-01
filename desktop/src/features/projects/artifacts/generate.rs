@@ -12,12 +12,15 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 
 use super::catalog::{self, RunningStep};
+use super::check::{self, OutputIssue};
 use super::history;
 use super::prompt::{self, PromptInput};
 use super::{ArtifactsError, INITIAL_DIR, Loaded, load};
 use crate::features::agents::{self, AgentId};
-use crate::features::chats::runner::{self, CliRun, Signal};
+use crate::features::chats::runner::{self, CliRun, Execution, Signal};
 use crate::features::chats::{ToolAccess, now};
+use crate::features::projects::DocumentLanguage;
+use crate::features::projects::customization::{PhaseCustomization, StepCustomization};
 use crate::features::projects::registry::ProjectRegistry;
 use crate::features::projects::layout::ProjectDirectories;
 use crate::features::projects::sources::reconcile;
@@ -29,6 +32,8 @@ use crate::infra::storage::json_file;
 const MAX_WARNING_PATHS: usize = 8;
 /// Longest shell command shown as the current activity.
 const MAX_COMMAND_CHARS: usize = 160;
+/// How often a completed run with gaps in its output is resumed.
+const MAX_FOLLOW_UPS: usize = 2;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -38,6 +43,8 @@ pub enum GenerateEvent {
     Activity { tool: String, path: Option<String> },
     /// Text the agent says.
     Text { text: String },
+    /// The output has gaps: the session is resumed with them (`attempt` counts from 1).
+    FollowUp { attempt: usize, issues: Vec<OutputIssue> },
     Finished { result: GenerateResult },
 }
 
@@ -66,6 +73,8 @@ pub enum GenerateWarning {
     LargeSourceChanged { paths: Vec<String>, more: usize },
     /// The run completed without changing any file, so the step is not marked generated.
     NoChanges,
+    /// Gaps in the output that the follow-ups did not fill.
+    IncompleteOutput { issues: Vec<OutputIssue> },
 }
 
 impl GenerateWarning {
@@ -268,17 +277,16 @@ pub fn generate(
         prompt: &prompt,
         require_text: false,
     };
-    let execution = runner::run_cli(&run, &mut |switch| ctx.runs.attach(project_id, switch), &mut |signal| match signal {
-        Signal::Tool { name, path } => {
-            let path = path.map(|p| display_path(&dirs.root, &name, &p));
-            emit(GenerateEvent::Activity { tool: name, path });
-        }
-        Signal::Delta(text) => emit(GenerateEvent::Text { text }),
-        Signal::Session { .. } => {}
-    });
+    let agent_run = AgentRun { ctx, project_id, dirs: &dirs, run };
+    let first = agent_run.execute(&prompt, None, emit);
+    let (execution, issues) = agent_run.complete(first, &phase.steps[step], &phase, language, emit);
 
     // Whatever the outcome: what changed, and what changed where it must not.
     let mut warnings = Vec::new();
+    if !issues.is_empty() {
+        log::warn!("run {run_id}: output still incomplete after follow-ups: {issues:?}");
+        warnings.push(GenerateWarning::IncompleteOutput { issues });
+    }
     let outside = outside_changes(&dirs);
     if !outside.is_empty() {
         log::warn!("run {run_id}: changes outside artifacts/initial/: {}", outside.join(", "));
@@ -363,6 +371,91 @@ pub fn generate(
     });
     emit(GenerateEvent::Finished { result: result.clone() });
     Ok(result)
+}
+
+/// The CLI invocation of a run, repeated in the same session when the output has gaps.
+struct AgentRun<'a> {
+    ctx: &'a GenerateContext<'a>,
+    project_id: &'a str,
+    dirs: &'a ProjectDirectories,
+    run: CliRun<'a>,
+}
+
+impl AgentRun<'_> {
+    fn execute(&self, prompt: &str, session: Option<&str>, emit: &mut dyn FnMut(GenerateEvent)) -> Execution {
+        let run = CliRun { prompt, session, ..self.run };
+        let root = &self.dirs.root;
+        runner::run_cli(&run, &mut |switch| self.ctx.runs.attach(self.project_id, switch), &mut |signal| forward(root, signal, emit))
+    }
+
+    /// Resumes the session with the gaps of the output until there are none or the follow-ups run
+    /// out. Returns the combined execution and the gaps that are left.
+    fn complete(
+        &self,
+        mut execution: Execution,
+        step: &StepCustomization,
+        phase: &PhaseCustomization,
+        language: DocumentLanguage,
+        emit: &mut dyn FnMut(GenerateEvent),
+    ) -> (Execution, Vec<OutputIssue>) {
+        let mut attempt = 0;
+        loop {
+            if execution.killed || execution.failure.is_some() {
+                return (execution, Vec::new());
+            }
+            let issues = self.issues(step, phase);
+            let session = execution.outcome.session_id.clone().filter(|_| !issues.is_empty() && attempt < MAX_FOLLOW_UPS);
+            let Some(session) = session else {
+                return (execution, issues);
+            };
+            attempt += 1;
+            log::info!("project {}: follow-up {attempt} for {} gap(s) in session {session}", self.project_id, issues.len());
+            emit(GenerateEvent::FollowUp { attempt, issues: issues.clone() });
+            let next = self.execute(&prompt::follow_up(language, &issues), Some(&session), emit);
+            execution = merged(execution, next);
+        }
+    }
+
+    fn issues(&self, step: &StepCustomization, phase: &PhaseCustomization) -> Vec<OutputIssue> {
+        match catalog::files(self.dirs, Some(phase)) {
+            Ok(files) => check::issues(self.dirs, step, &files),
+            Err(e) => {
+                log::warn!("could not check the output of project {}: {e}", self.project_id);
+                Vec::new()
+            }
+        }
+    }
+}
+
+fn forward(root: &Path, signal: Signal, emit: &mut dyn FnMut(GenerateEvent)) {
+    match signal {
+        Signal::Tool { name, path } => {
+            let path = path.map(|p| display_path(root, &name, &p));
+            emit(GenerateEvent::Activity { tool: name, path });
+        }
+        Signal::Delta(text) => emit(GenerateEvent::Text { text }),
+        Signal::Session { .. } => {}
+    }
+}
+
+/// One execution out of a run and its follow-up: the latest ending and text, the summed usage.
+fn merged(first: Execution, next: Execution) -> Execution {
+    let mut outcome = next.outcome;
+    outcome.totals.add(first.outcome.totals);
+    outcome.cost_usd = match (first.outcome.cost_usd, outcome.cost_usd) {
+        (Some(a), Some(b)) => Some(a + b),
+        (a, b) => a.or(b),
+    };
+    if outcome.text.trim().is_empty() {
+        outcome.text = first.outcome.text;
+    }
+    outcome.session_id = outcome.session_id.or(first.outcome.session_id);
+    outcome.model = outcome.model.or(first.outcome.model);
+    Execution {
+        outcome,
+        killed: next.killed,
+        failure: next.failure,
+    }
 }
 
 /// Paths changed outside `artifacts/initial/`; they are left as they are.

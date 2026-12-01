@@ -220,6 +220,18 @@ const TOOL_ICON: Record<string, string> = {
                           @case ('noChanges') {
                             {{ 'gen.warn.nochange' | t }}
                           }
+                          @case ('incompleteOutput') {
+                            {{ 'gen.warn.incomplete' | t }}
+                            <div class="ph-res-paths">
+                              @for (issue of warning.issues; track $index) {
+                                @if (issue.kind === 'missing') {
+                                  <span>{{ 'gen.warn.incomplete.missing' | t: { name: issue.name } }} <code>{{ issue.folder }}/</code></span>
+                                } @else {
+                                  <span>{{ 'gen.warn.incomplete.empty' | t }} <code>{{ issue.path }}</code></span>
+                                }
+                              }
+                            </div>
+                          }
                         }
                       </li>
                     }
