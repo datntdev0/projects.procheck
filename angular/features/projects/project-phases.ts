@@ -2,19 +2,19 @@ import type { Phase } from '@components/badge/phase-chip.component';
 
 import { PHASES } from './projects.model';
 
-export type PhaseState = 'done' | 'current' | 'locked';
+export type PhaseState = 'skipped' | 'current' | 'locked';
 
-/** Progress shown while project pages are not built: earlier phases done, the current one halfway. */
+/** Progress shown while project pages are not built: phases before the starting one are skipped, the current one halfway. */
 const CURRENT_PHASE_PROGRESS = 50;
 
 export function phaseState(current: Phase, phase: Phase): PhaseState {
   const offset = PHASES.indexOf(phase) - PHASES.indexOf(current);
-  return offset < 0 ? 'done' : offset === 0 ? 'current' : 'locked';
+  return offset < 0 ? 'skipped' : offset === 0 ? 'current' : 'locked';
 }
 
 export function phaseProgress(current: Phase, phase: Phase): number {
   const state = phaseState(current, phase);
-  return state === 'done' ? 100 : state === 'current' ? CURRENT_PHASE_PROGRESS : 0;
+  return state === 'current' ? CURRENT_PHASE_PROGRESS : 0;
 }
 
 /** Monogram for the project avatar: the code, else the initials of the first two words. */

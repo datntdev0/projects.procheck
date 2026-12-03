@@ -5,7 +5,7 @@ import { phaseProgress } from '@features/projects/project-phases';
 import { PHASES } from '@features/projects/projects.model';
 import { TranslatePipe } from '@shared/i18n/translate.pipe';
 
-/** Three bars, one per phase: earlier phases full, the current one partly filled. */
+/** Three bars, one per phase: the current one partly filled, skipped and upcoming phases empty. */
 @Component({
   selector: 'pc-phase-track',
   imports: [PhaseChipComponent, TranslatePipe],

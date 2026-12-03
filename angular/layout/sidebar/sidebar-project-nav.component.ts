@@ -33,6 +33,8 @@ import { PhaseTrackComponent } from '../phase-track/phase-track.component';
             <a
               class="nav-item"
               [class.is-locked]="state(item) === 'locked'"
+              [class.is-skipped]="state(item) === 'skipped'"
+              [attr.title]="state(item) === 'skipped' ? ('nav.phase.skipped' | t) : null"
               [routerLink]="link(item)"
               routerLinkActive="is-active"
               [attr.data-testid]="'nav-project-' + item.segment"
@@ -40,8 +42,8 @@ import { PhaseTrackComponent } from '../phase-track/phase-track.component';
               <pc-icon [name]="item.icon" />
               <span class="truncate">{{ item.label | t }}</span>
               @switch (state(item)) {
-                @case ('done') {
-                  <pc-icon name="check" class="nav-done" [style.color]="'var(--phase-' + item.phase + ')'" />
+                @case ('skipped') {
+                  <pc-icon name="skip-forward" class="nav-lock" />
                 }
                 @case ('current') {
                   <span class="phase-dot" [style.background]="'var(--phase-' + item.phase + ')'"></span>

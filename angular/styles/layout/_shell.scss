@@ -92,7 +92,7 @@
 .sidebar .nav-item .phase-dot + .count { margin-left: 6px; }
 .sidebar .nav-item .project-avatar { width: 20px; height: 20px; border-radius: var(--radius-sm); font-size: 9px; }
 .sidebar .nav-item .phase-chip { margin-left: auto; height: 18px; padding: 0 6px; font-size: 9px; }
-.sidebar .nav-item.is-locked { color: var(--fg-faint); }
+.sidebar .nav-item.is-locked, .sidebar .nav-item.is-skipped { color: var(--fg-faint); }
 .sidebar .nav-item .nav-lock, .sidebar .nav-item .nav-done { margin-left: auto; width: 14px; height: 14px; }
 .sidebar .nav-item .nav-lock { color: var(--fg-faint); }
 .sidebar .nav-item.is-missing pc-icon { color: var(--warning-fg); }

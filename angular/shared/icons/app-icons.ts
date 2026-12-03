@@ -142,6 +142,7 @@ import {
   LucideRotateCw,
   LucidePause,
   LucideWifiOff,
+  LucideSkipForward,
   provideLucideIcons,
 } from '@lucide/angular';
 
@@ -289,6 +290,7 @@ export const APP_ICONS = [
   LucideRotateCw,
   LucidePause,
   LucideWifiOff,
+  LucideSkipForward,
 ];
 
 export function provideAppIcons(): Provider {

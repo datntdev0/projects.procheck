@@ -55,3 +55,8 @@ export const PROJECT_NAV: ProjectNavGroup[] = [
 export const PROJECT_SETTINGS_NAV: ProjectNavItem = { segment: 'settings', label: 'nav.project_settings', icon: 'sliders-horizontal' };
 
 export const PROJECT_PAGES: ProjectNavItem[] = [...PROJECT_NAV.flatMap((group) => group.items), PROJECT_SETTINGS_NAV];
+
+/** The project page of a phase, as a route segment. */
+export function phaseSegment(phase: Phase): string {
+  return PROJECT_PAGES.find((page) => page.phase === phase)?.segment ?? 'overview';
+}

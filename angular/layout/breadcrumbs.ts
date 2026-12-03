@@ -3,6 +3,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRouteSnapshot, NavigationEnd, Router } from '@angular/router';
 import { filter, map } from 'rxjs';
 
+import type { Phase } from '@components/badge/phase-chip.component';
 import type { TranslationKey } from '@shared/i18n/locales/en';
 
 /** Route `data` read by the main layout. */
@@ -10,6 +11,8 @@ export interface LayoutRouteData {
   /** Translation key of the last breadcrumb. Omitted on the "Projects" home page itself. */
   crumb?: TranslationKey;
   hideAssistant?: boolean;
+  /** Phase a project page belongs to; a project that started at a later phase shows it as skipped. */
+  phase?: Phase;
 }
 
 type DataReader<T> = (data: LayoutRouteData) => T | undefined;
@@ -53,6 +56,11 @@ export function injectRouteParam(name: string) {
 /** Translation key of the current page crumb, as a signal. Must run in an injection context. */
 export function injectCurrentCrumb() {
   return injectRouteData<TranslationKey | null>((data) => data.crumb, null);
+}
+
+/** Phase of the current project page, or `null` for pages outside the workflow. Must run in an injection context. */
+export function injectCurrentPhase() {
+  return injectRouteData<Phase | null>((data) => data.phase, null);
 }
 
 /** True on pages that bring their own chat and hide the assistant panel. Must run in an injection context. */

@@ -21,6 +21,7 @@ import { SourcesPageComponent } from '@pages/sources/sources-page.component';
 import { SplashPageComponent } from '@pages/splash/splash-page.component';
 
 const crumb = (key: TranslationKey): LayoutRouteData => ({ crumb: key });
+const projectPageData = (page: ProjectNavItem): LayoutRouteData => ({ crumb: page.label, phase: page.phase });
 const chatsData: LayoutRouteData = { crumb: 'nav.chats.all', hideAssistant: true };
 
 /** Project pages that are built; the others show a coming-soon note. */
@@ -34,7 +35,7 @@ const PROJECT_PAGE_COMPONENTS: Partial<Record<string, Type<unknown>>> = {
 
 function projectPageRoute(page: ProjectNavItem): Route {
   const component = PROJECT_PAGE_COMPONENTS[page.segment] ?? ProjectPageComponent;
-  return { path: page.segment, component, data: crumb(page.label), title: 'Project · Procheck' };
+  return { path: page.segment, component, data: projectPageData(page), title: 'Project · Procheck' };
 }
 
 export const routes: Routes = [
