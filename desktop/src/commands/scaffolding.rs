@@ -2,6 +2,8 @@
 //! sessions of its document stages. A turn streams its events over a channel and resolves with the
 //! recorded answer; stopping it and answering its requests go through `chats_stop` / `chats_answer`
 //! with the session id.
+use std::path::Path;
+
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Runtime};
 
@@ -12,6 +14,7 @@ use crate::container::AppDirectories;
 use crate::features::chats::ChatMessage;
 use crate::features::chats::runner::{ChatEvent, ChatRuns, TurnResult};
 use crate::features::projects::registry::ProjectRegistry;
+use crate::features::projects::scaffolding::preparation;
 use crate::features::projects::scaffolding::session::{self, SessionStores, StageContext, StageDocument};
 use crate::features::projects::scaffolding::{self, ScaffoldingError, ScaffoldingView, Stage};
 use crate::features::settings::SettingsStore;
@@ -70,6 +73,24 @@ pub async fn projects_scaffolding_approve<R: Runtime>(app: AppHandle<R>, id: Str
     blocking(move || {
         let running = app.state::<ChatRuns>().running();
         session::approve(&app.state::<ProjectRegistry>(), &id, stage, &running)?;
+        view(&app, &id)
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn projects_scaffolding_target<R: Runtime>(app: AppHandle<R>, id: String, path: Option<String>) -> CommandResult<ScaffoldingView> {
+    blocking(move || {
+        preparation::set_target(&app.state::<ProjectRegistry>(), &id, path.as_deref().map(Path::new))?;
+        view(&app, &id)
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn projects_scaffolding_recheck<R: Runtime>(app: AppHandle<R>, id: String) -> CommandResult<ScaffoldingView> {
+    blocking(move || {
+        preparation::recheck(&app.state::<ProjectRegistry>(), &id)?;
         view(&app, &id)
     })
     .await?

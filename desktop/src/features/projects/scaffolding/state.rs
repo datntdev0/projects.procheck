@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::Stage;
+use super::environment::ToolCheck;
+use super::target::Target;
 use crate::features::projects::layout::ProjectDirectories;
 use crate::infra::storage::{StorageResult, json_file};
 
@@ -13,6 +15,8 @@ use crate::infra::storage::{StorageResult, json_file};
 pub struct State {
     pub stage: Stage,
     pub stages: BTreeMap<Stage, StageRecord>,
+    pub target: Option<Target>,
+    pub environment: Vec<ToolCheck>,
 }
 
 impl State {

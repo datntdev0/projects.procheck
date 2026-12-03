@@ -3,10 +3,14 @@
 //! once every artifact of the sign-off step is approved. A project that starts at SDLC skipped it.
 //! The document stages (Design, Plan) each run one agent session that writes their document into
 //! `artifacts\scaffolding\`; the user reviews and approves it to move on.
+pub mod environment;
 pub mod inputs;
+pub mod plan;
+pub mod preparation;
 pub mod prompt;
 pub mod session;
 pub mod state;
+pub mod target;
 
 use serde::{Deserialize, Serialize};
 
@@ -20,8 +24,11 @@ use crate::agents::AgentId;
 use crate::features::chats::runner::ChatRunError;
 use crate::features::chats::store::ChatStoreError;
 use crate::infra::storage::StorageError;
+use environment::ToolCheck;
 use inputs::InputCandidate;
+use plan::{Plan, PlanIssue};
 use state::{Approval, StageRecord};
+use target::{Target, TargetError};
 
 /// Where the documents of the Scaffolding phase live, relative to the project directory.
 pub const SCAFFOLDING_DIR: &str = "artifacts/scaffolding";
@@ -125,6 +132,16 @@ pub struct ScaffoldingView {
     pub prerequisites: Vec<Prerequisite>,
     pub stages: Vec<StageView>,
     pub candidates: Vec<InputCandidate>,
+    pub target: Option<Target>,
+    pub plan: Option<PlanView>,
+    pub environment: Vec<ToolCheck>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanView {
+    pub plan: Plan,
+    pub issues: Vec<PlanIssue>,
 }
 
 #[derive(Debug)]
@@ -142,6 +159,13 @@ pub enum ScaffoldingError {
     InvalidInputs,
     /// The stage's agent is answering.
     Busy,
+    Target(TargetError),
+    /// The Plan stage needs the target repository and its worktree first.
+    NoTarget,
+    /// `plan.json` is missing or has issues.
+    PlanInvalid,
+    /// A tool the plan needs is missing or too old.
+    EnvironmentNotReady,
 }
 
 impl ScaffoldingError {
@@ -156,6 +180,10 @@ impl ScaffoldingError {
             Self::InvalidStage => "invalidStage",
             Self::InvalidInputs => "invalidInputs",
             Self::Busy => "busy",
+            Self::Target(e) => e.code(),
+            Self::NoTarget => "noTarget",
+            Self::PlanInvalid => "planInvalid",
+            Self::EnvironmentNotReady => "environmentNotReady",
         }
     }
 }
@@ -172,6 +200,10 @@ impl std::fmt::Display for ScaffoldingError {
             Self::InvalidStage => write!(f, "the stage cannot do this now"),
             Self::InvalidInputs => write!(f, "choose at least one input from the project"),
             Self::Busy => write!(f, "the agent of this stage is still answering"),
+            Self::Target(e) => write!(f, "{e}"),
+            Self::NoTarget => write!(f, "link or create the target repository first"),
+            Self::PlanInvalid => write!(f, "the plan is missing or has issues"),
+            Self::EnvironmentNotReady => write!(f, "a tool the plan needs is missing or too old"),
         }
     }
 }
@@ -208,6 +240,12 @@ impl From<ChatStoreError> for ScaffoldingError {
     }
 }
 
+impl From<TargetError> for ScaffoldingError {
+    fn from(e: TargetError) -> Self {
+        Self::Target(e)
+    }
+}
+
 impl From<ChatRunError> for ScaffoldingError {
     fn from(e: ChatRunError) -> Self {
         Self::Run(e)
@@ -226,6 +264,9 @@ pub fn view(registry: &ProjectRegistry, id: &str, running: &[String]) -> Result<
             prerequisites: Vec::new(),
             stages: Vec::new(),
             candidates: Vec::new(),
+            target: None,
+            plan: None,
+            environment: Vec::new(),
         });
     }
     let language = loaded.manifest.document_language.ok_or(CustomizationError::NotSupported)?;
@@ -240,6 +281,9 @@ pub fn view(registry: &ProjectRegistry, id: &str, running: &[String]) -> Result<
         prerequisites,
         stages,
         candidates: inputs::candidates(&loaded)?,
+        plan: read_plan(&loaded)?.map(|plan| PlanView { issues: plan::validate(&plan), plan }),
+        target: state.target,
+        environment: state.environment,
     })
 }
 
@@ -300,6 +344,14 @@ fn access(phase: ProjectPhase, prerequisites: &[Prerequisite]) -> Access {
         ProjectPhase::Initial if prerequisites.iter().any(|p| p.gate && p.status == StepStatus::Done) => Access::Open,
         ProjectPhase::Initial => Access::Locked,
     }
+}
+
+pub fn plan_dir(loaded: &Loaded) -> std::path::PathBuf {
+    loaded.dirs.root.join(SCAFFOLDING_DIR)
+}
+
+pub fn read_plan(loaded: &Loaded) -> Result<Option<Plan>, StorageError> {
+    plan::read(&plan_dir(loaded))
 }
 
 /// The version of the stage's document: the commits that touched it.

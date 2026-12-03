@@ -37,9 +37,9 @@ pub fn candidates(loaded: &Loaded) -> Result<Vec<InputCandidate>, ArtifactsError
 }
 
 /// The chosen paths in the order of the candidates, without duplicates; `None` when one of them is
-/// not a candidate or nothing was chosen.
-pub fn choose(candidates: &[InputCandidate], chosen: &[String]) -> Option<Vec<String>> {
-    if chosen.is_empty() || chosen.iter().any(|path| !candidates.iter().any(|c| &c.path == path)) {
+/// not a candidate, or nothing was chosen while something is `required`.
+pub fn choose(candidates: &[InputCandidate], chosen: &[String], required: bool) -> Option<Vec<String>> {
+    if (required && chosen.is_empty()) || chosen.iter().any(|path| !candidates.iter().any(|c| &c.path == path)) {
         return None;
     }
     Some(candidates.iter().filter(|c| chosen.contains(&c.path)).map(|c| c.path.clone()).collect())
@@ -57,8 +57,9 @@ mod tests {
     fn only_candidates_can_be_chosen_and_they_keep_their_order() {
         let all = [candidate("artifacts/initial/scope/scope.md", InputKind::Artifact), candidate("sources/brief.md", InputKind::Source)];
         let chosen = ["sources/brief.md".to_owned(), "artifacts/initial/scope/scope.md".to_owned(), "sources/brief.md".to_owned()];
-        assert_eq!(choose(&all, &chosen).unwrap(), ["artifacts/initial/scope/scope.md", "sources/brief.md"]);
-        assert_eq!(choose(&all, &["procheck.json".to_owned()]), None);
-        assert_eq!(choose(&all, &[]), None);
+        assert_eq!(choose(&all, &chosen, true).unwrap(), ["artifacts/initial/scope/scope.md", "sources/brief.md"]);
+        assert_eq!(choose(&all, &["procheck.json".to_owned()], false), None);
+        assert_eq!(choose(&all, &[], true), None);
+        assert_eq!(choose(&all, &[], false), Some(Vec::new()));
     }
 }

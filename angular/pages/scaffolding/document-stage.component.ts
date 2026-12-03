@@ -2,16 +2,22 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, input, ou
 
 import { ToastService } from '@components/toast/toast.service';
 import type { AnsweredAsk } from '@features/asks/asks.model';
-import { InputCandidate, ScaffoldingView, StageView } from '@features/projects/scaffolding.model';
+import { InputCandidate, PlanView, ScaffoldingTarget, ScaffoldingView, StageView, ToolCheck } from '@features/projects/scaffolding.model';
 import { ScaffoldingService } from '@features/projects/scaffolding.service';
 import type { AgentId } from '@features/settings/app-settings.model';
 import { DesktopIpcError } from '@shared/desktop/desktop-ipc-error';
 import { I18nService } from '@shared/i18n/i18n.service';
 import type { TranslationKey } from '@shared/i18n/locales/en';
+import { TranslatePipe } from '@shared/i18n/translate.pipe';
 
 import { AgentSessionComponent } from './agent-session.component';
+import { EnvironmentTableComponent } from './environment-table.component';
+import { PlanViewComponent } from './plan-view.component';
 import { StageInputsComponent } from './stage-inputs.component';
 import { StageReviewComponent } from './stage-review.component';
+import { TargetSetupComponent } from './target-setup.component';
+
+const KNOWN_ERRORS = ['noTarget', 'planInvalid', 'environmentNotReady', 'notRepository', 'repositoryNotFound', 'noCommits', 'gitMissing'];
 
 /**
  * A stage whose agent writes one document (Design, Plan): the user picks the inputs, the agent asks and
@@ -19,12 +25,21 @@ import { StageReviewComponent } from './stage-review.component';
  */
 @Component({
   selector: 'pc-document-stage',
-  imports: [AgentSessionComponent, StageInputsComponent, StageReviewComponent],
+  imports: [AgentSessionComponent, EnvironmentTableComponent, PlanViewComponent, StageInputsComponent, StageReviewComponent, TargetSetupComponent, TranslatePipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'sc-stage' },
   template: `
+    @if (stage().id === 'plan') {
+      <pc-target-setup [target]="target()" [busy]="preparing()" [locked]="!!stage().session" (link)="setTarget($event)" (create)="setTarget(null)" />
+    }
     @if (stage().status === 'setup') {
-      <pc-stage-inputs [projectId]="projectId()" [candidates]="candidates()" [busy]="starting()" (start)="start($event)" />
+      <pc-stage-inputs
+        [projectId]="projectId()"
+        [candidates]="candidates()"
+        [optional]="stage().id !== 'design'"
+        [busy]="starting() || (stage().id === 'plan' && !target())"
+        (start)="start($event)"
+      />
     } @else if (stage().session; as session) {
       <div class="sc-cols">
         <pc-agent-session
@@ -37,6 +52,17 @@ import { StageReviewComponent } from './stage-review.component';
         />
         <pc-stage-review [projectId]="projectId()" [stage]="stage()" [busy]="!!live() || approving()" (approve)="approve()" (requestChanges)="requestChanges($event)" />
       </div>
+      @if (stage().id === 'plan') {
+        <div class="panel sc-plan-panel">
+          <div class="panel-head"><h4>{{ 'sc.pl.title' | t }}</h4></div>
+          @if (plan(); as current) {
+            <pc-plan-view [plan]="current.plan" [issues]="current.issues" />
+          } @else {
+            <div class="sc-doc-none text-sm text-subtle" data-testid="sc-plan-none">{{ 'sc.pl.none' | t }}</div>
+          }
+          <pc-environment-table [checks]="environment()" [busy]="preparing()" (recheck)="recheck()" />
+        </div>
+      }
     }
   `,
 })
@@ -49,12 +75,16 @@ export class DocumentStageComponent {
   readonly stage = input.required<StageView>();
   readonly candidates = input.required<InputCandidate[]>();
   readonly agent = input.required<AgentId>();
+  readonly target = input<ScaffoldingTarget | null>(null);
+  readonly plan = input<PlanView | null>(null);
+  readonly environment = input<ToolCheck[]>([]);
 
   readonly viewChange = output<ScaffoldingView>();
   readonly turnEnded = output<void>();
 
   protected readonly starting = signal(false);
   protected readonly approving = signal(false);
+  protected readonly preparing = signal(false);
   protected readonly messages = computed(() => {
     const session = this.stage().session;
     return session ? (this.service.transcripts()[session] ?? []) : [];
@@ -115,6 +145,25 @@ export class DocumentStageComponent {
     }
   }
 
+  protected async setTarget(path: string | null): Promise<void> {
+    await this.prepare(() => this.service.target(this.projectId(), path), 'sc.err.target');
+  }
+
+  protected async recheck(): Promise<void> {
+    await this.prepare(() => this.service.recheck(this.projectId()), 'sc.err.recheck');
+  }
+
+  private async prepare(job: () => Promise<ScaffoldingView>, key: TranslationKey): Promise<void> {
+    this.preparing.set(true);
+    try {
+      this.viewChange.emit(await job());
+    } catch (error) {
+      this.report(key, error);
+    } finally {
+      this.preparing.set(false);
+    }
+  }
+
   private async run(session: string, text: string | null): Promise<void> {
     try {
       await this.service.send(this.projectId(), this.stage().id, session, text);
@@ -126,7 +175,9 @@ export class DocumentStageComponent {
   }
 
   private report(key: TranslationKey, error: unknown): void {
-    const reason = error instanceof DesktopIpcError ? error.reason : String(error);
+    const code = error instanceof DesktopIpcError ? error.code : null;
+    const known = code && KNOWN_ERRORS.includes(code) ? this.i18n.t(`sc.err.code.${code}` as TranslationKey) : null;
+    const reason = known ?? (error instanceof DesktopIpcError ? error.reason : String(error));
     this.toast.show(this.i18n.t(key, { reason }), { icon: 'circle-alert', tone: 'danger', duration: 6000 });
   }
 }

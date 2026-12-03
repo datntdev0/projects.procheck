@@ -20,7 +20,7 @@ Use them as input. Do not change them:
 
 {previous}
 
-## Rules
+{extra}## Rules
 
 - Write files only under artifacts/scaffolding/. Never change sources, artifacts/initial, .procheck or any other file.
 - When a decision needs the user, ask it with AskUserQuestion: one question per decision, two to four options, your recommendation first and marked as such.

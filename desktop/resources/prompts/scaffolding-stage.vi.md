@@ -20,7 +20,7 @@ Dùng làm đầu vào. Không được sửa:
 
 {previous}
 
-## Quy tắc
+{extra}## Quy tắc
 
 - Chỉ ghi file trong artifacts/scaffolding/. Không sửa sources, artifacts/initial, .procheck hay bất kỳ file nào khác.
 - Khi một quyết định cần người dùng chọn, hỏi bằng AskUserQuestion: mỗi quyết định một câu hỏi, hai đến bốn lựa chọn, đề xuất của bạn đứng đầu và ghi rõ là đề xuất.

@@ -43,7 +43,7 @@ import { TranslatePipe } from '@shared/i18n/translate.pipe';
     <div class="sc-in-foot">
       <span class="text-xs text-subtle">{{ 'sc.in.count' | t: { n: selected().length } }}</span>
       <span class="grow"></span>
-      <button pcButton variant="primary" size="sm" type="button" data-testid="sc-inputs-start" [disabled]="!selected().length || busy()" (click)="start.emit(selected())">
+      <button pcButton variant="primary" size="sm" type="button" data-testid="sc-inputs-start" [disabled]="(!optional() && !selected().length) || busy()" (click)="start.emit(selected())">
         <pc-icon name="play" />{{ 'sc.in.start' | t }}
       </button>
     </div>
@@ -53,6 +53,7 @@ export class StageInputsComponent {
   readonly projectId = input.required<string>();
   readonly candidates = input.required<InputCandidate[]>();
   readonly busy = input(false);
+  readonly optional = input(false);
   readonly start = output<string[]>();
 
   protected readonly selected = linkedSignal<string, string[]>({

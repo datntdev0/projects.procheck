@@ -51,6 +51,72 @@ export interface InputCandidate {
   approved: boolean;
 }
 
+/** Mirrors `Target` in desktop/src/features/projects/scaffolding/target.rs. */
+export interface ScaffoldingTarget {
+  path: string;
+  kind: 'existing' | 'new';
+  base: string;
+  branch: string;
+  worktree: string;
+  dirty: boolean;
+}
+
+/** Mirrors `ToolCheck` in desktop/src/features/projects/scaffolding/environment.rs. */
+export interface ToolCheck {
+  tool: string;
+  required: string | null;
+  installed: string | null;
+  status: 'ok' | 'missing' | 'outdated' | 'unknown';
+}
+
+/** Mirrors `Plan` and its parts in desktop/src/features/projects/scaffolding/plan.rs. */
+export interface PlanSubtask {
+  id: string;
+  summary: string;
+  owns: string[];
+}
+
+export interface PlanTask {
+  id: number;
+  commit: string;
+  summary: string;
+  verify: string;
+  state: 'pending' | 'running' | 'done';
+  sha: string | null;
+  subtasks: PlanSubtask[];
+}
+
+export interface DodItem {
+  criterion: string;
+  how: string;
+  result: 'pass' | 'fail' | null;
+  evidence: string | null;
+}
+
+export interface ScaffoldingPlan {
+  tasks: PlanTask[];
+  dod: DodItem[];
+  outOfScope: string[];
+  environment: { tool: string; minVersion: string | null }[];
+}
+
+/** Mirrors `PlanIssue` in desktop/src/features/projects/scaffolding/plan.rs. */
+export type PlanIssue =
+  | { code: 'noTasks' }
+  | { code: 'noDod' }
+  | { code: 'duplicateTask'; id: number }
+  | { code: 'emptyVerify'; task: number }
+  | { code: 'noSubtasks'; task: number }
+  | { code: 'subtaskId'; task: number; subtask: string }
+  | { code: 'noOwns'; subtask: string }
+  | { code: 'overlappingOwns'; task: number; first: string; second: string; path: string };
+
+/** Mirrors `PlanView` in desktop/src/features/projects/scaffolding.rs. */
+export interface PlanView {
+  plan: ScaffoldingPlan;
+  issues: PlanIssue[];
+}
+
 /** Mirrors `ScaffoldingView` in desktop/src/features/projects/scaffolding.rs. */
 export interface ScaffoldingView {
   access: ScaffoldingAccess;
@@ -59,6 +125,9 @@ export interface ScaffoldingView {
   prerequisites: ScaffoldingPrerequisite[];
   stages: StageView[];
   candidates: InputCandidate[];
+  target: ScaffoldingTarget | null;
+  plan: PlanView | null;
+  environment: ToolCheck[];
 }
 
 /** Mirrors `StageDocument` in desktop/src/features/projects/scaffolding/session.rs. */

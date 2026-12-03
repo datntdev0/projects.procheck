@@ -35,6 +35,15 @@ export class ScaffoldingService {
     return this.ipc.invoke<ScaffoldingView>('projects_scaffolding_approve', { id, stage });
   }
 
+  /** Links the work tree at `path` as the target repository, or creates one when `path` is `null`. */
+  target(id: string, path: string | null): Promise<ScaffoldingView> {
+    return this.ipc.invoke<ScaffoldingView>('projects_scaffolding_target', { id, path });
+  }
+
+  recheck(id: string): Promise<ScaffoldingView> {
+    return this.ipc.invoke<ScaffoldingView>('projects_scaffolding_recheck', { id });
+  }
+
   document(id: string, stage: ScaffoldingStageId): Promise<StageDocument> {
     return this.ipc.invoke<StageDocument>('projects_scaffolding_document', { id, stage });
   }

@@ -73,6 +73,8 @@ pub fn run() {
             commands::scaffolding::projects_scaffolding_messages,
             commands::scaffolding::projects_scaffolding_document,
             commands::scaffolding::projects_scaffolding_approve,
+            commands::scaffolding::projects_scaffolding_target,
+            commands::scaffolding::projects_scaffolding_recheck,
             commands::settings::settings_get,
             commands::settings::settings_save,
             commands::settings::settings_pick_folder,

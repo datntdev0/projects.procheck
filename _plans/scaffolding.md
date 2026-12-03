@@ -136,7 +136,7 @@ Phase Scaffolding (id `release` trong `ProjectPhase`) lấy kết quả đã ch�
 - 1.4: `pc-agent-session` (brief gập lại, tin nhắn, tool call, thẻ quyền và câu hỏi, trả lời, Stop). Stop và trả lời dùng `chats_stop` / `chats_answer` với id phiên.
 - 1.5: `pc-stage-review` hiện tài liệu và phiên bản (số commit). Mỗi lượt agent làm đổi tài liệu được commit thành một vòng (`scaffolding/design: claude · <model> · round N`, trailer `Procheck-Stage`, `Procheck-Round`) và bỏ duyệt cũ. "Yêu cầu sửa" gửi lời nhắn vào cùng phiên. "Duyệt" commit sửa tay của người dùng, ghi `approved` và chuyển phase sang Plan (`scaffolding/design: approved`).
 
-### M2: Stage Plan (chỉ có master, chưa có subagent)
+### M2: Stage Plan (chỉ có master, chưa có subagent) ✅
 
 | # | Việc | Ghi chú |
 |---|---|---|
@@ -147,6 +147,13 @@ Phase Scaffolding (id `release` trong `ProjectPhase`) lấy kết quả đã ch�
 | 2.5 | UI plan: task, subtask, `owns`, lệnh verify, DoD, phần ngoài phạm vi. Approve / Request changes | Kiểm tra `owns` không giao nhau trong cùng một task trước khi cho duyệt |
 
 **Xong khi:** có plan được duyệt, môi trường đều OK, worktree đã sẵn sàng.
+
+**Đã làm (2026-12-03):**
+- 2.1: `scaffolding/target.rs`. Liên kết repo có sẵn (phải có ít nhất một commit; repo có thay đổi chưa commit thì chỉ cảnh báo, vì worktree không đụng tới chúng) hoặc tạo `<project>epository\` bằng `git init` và một commit rỗng. Đường dẫn được ghi vào `procheck.json` (`repository`) để SDLC dùng chung. Đổi repo đích chỉ được khi phiên Plan chưa bắt đầu.
+- 2.2: `git worktree add -B scaffold/initial .procheck/worktrees/scaffold <base>`. Hàm worktree nằm trong `target.rs` thay vì `infra/git.rs`, vì `infra/git.rs` chỉ lo chạy git. Có kiểm tra worktree còn được đăng ký và còn trên đĩa.
+- 2.3: `scaffolding/environment.rs`. Agent chỉ khai báo `environment: [{ tool, minVersion }]` trong `plan.json`. Procheck dùng bảng lệnh dò phiên bản của riêng mình (node, npm, pnpm, yarn, java, mvn, gradle, dotnet, python, go, cargo, docker, git) và so sánh theo từng số. Công cụ lạ là `unknown`: không chặn, người dùng tự kiểm tra. Kiểm tra lại sau mỗi vòng của Plan, khi bấm Recheck và lúc duyệt.
+- 2.4 (Q1): dùng phương án file. Agent viết `artifacts/scaffolding/plan.json` (schema có trong brief, `resources/prompts/scaffolding-plan.{vi,en}.md`) cùng với `scaffolding-plan.md` theo template; Procheck không render markdown từ JSON. `plan.json` nằm trong `artifacts/scaffolding/` (thư mục agent được ghi) thay vì `.procheck/scaffolding/`, và có lịch sử theo vòng như tài liệu.
+- 2.5: `scaffolding/plan.rs` kiểm tra plan: có task và DoD, id task không trùng, task có `verify` và subtask, id subtask bắt đầu bằng id task, mỗi subtask có `owns`, và `owns` trong một task không chồng nhau (`src` chứa `src/a`, không phân biệt `\` / `/` và hoa thường). UI hiện task, subtask, `owns`, lệnh verify, DoD, phần ngoài phạm vi, các lỗi của plan và bảng môi trường. Duyệt chỉ được khi plan không lỗi, worktree sẵn sàng và môi trường không thiếu hay quá cũ.
 
 ### M3: Orchestrator backend (song song với M1, M2)
 

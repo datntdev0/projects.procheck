@@ -173,3 +173,66 @@ function gitPath(): string {
   const git = process.env.E2E_GIT_DIR;
   return git ? `${path.join(git, 'cmd')}${path.delimiter}${process.env.PATH ?? ''}` : (process.env.PATH ?? '');
 }
+
+const PLAN = {
+  environment: [{ tool: 'Bazel', minVersion: '7' }],
+  tasks: [
+    {
+      id: 1,
+      commit: 'chore(repo): lay out the repo',
+      summary: 'Lay out the repo',
+      verify: 'git status',
+      subtasks: [
+        { id: '1.1', summary: 'Docs', owns: ['docs/'] },
+        { id: '1.2', summary: 'Readme', owns: ['docs/readme.md'] },
+      ],
+    },
+  ],
+  dod: [{ criterion: 'The repo has docs', how: 'ls docs' }],
+  outOfScope: ['Deployment'],
+};
+
+test('the Plan stage builds in a new repository worktree and blocks a plan whose subtasks overlap', async ({ app, ui, sandbox }) => {
+  const dir = seedProject(sandbox, { manifest: { phase: 'release', documentLanguage: 'en' }, settings: SCOPE_SETTINGS });
+  const chat = { id: 'c2', title: 'scaffolding/plan', agent: 'claude', projectId: PROJECT_ID, createdAt: AT, updatedAt: AT, messageCount: 1 };
+  writeFiles(dir, {
+    'artifacts/scaffolding/architecture-overview.md': '# Architecture overview\n',
+    '.procheck/scaffolding.json': JSON.stringify({
+      stage: 'plan',
+      stages: { design: { session: 'c1', inputs: [], rounds: 1, approved: { at: AT, commit: null } } },
+    }),
+    '.procheck/chats/scaffolding/index.json': JSON.stringify({ version: 1, chats: [chat] }),
+  });
+  await app.restart();
+  const { overview, scaffolding } = ui;
+  await overview.open(PROJECT_ID);
+  await scaffolding.open();
+  await expect(scaffolding.panel('plan')).toBeVisible();
+
+  await test.step('the agent cannot start before the target repository exists', async () => {
+    await expect(scaffolding.inputsStart).toBeDisabled();
+    await app.page.getByTestId('sc-target-create').click();
+    await expect(app.page.getByTestId('sc-target-info')).toContainText('scaffold/initial');
+    await expect(scaffolding.inputsStart).toBeEnabled();
+    expect(existsSync(path.join(dir, '.procheck', 'worktrees', 'scaffold'))).toBe(true);
+    const branches = execFileSync('git', ['branch', '--list'], { cwd: path.join(dir, 'repository'), encoding: 'utf8', env: { ...process.env, PATH: gitPath() } });
+    expect(branches).toContain('scaffold/initial');
+  });
+
+  await test.step('a plan whose subtasks own the same path cannot be approved', async () => {
+    const state = readJson<Record<string, unknown>>(path.join(dir, '.procheck', 'scaffolding.json'));
+    writeFiles(dir, {
+      '.procheck/scaffolding.json': JSON.stringify({ ...state, stages: { ...(state.stages as object), plan: { session: 'c2', inputs: [], rounds: 1 } } }),
+      'artifacts/scaffolding/scaffolding-plan.md': '# Scaffolding plan\n',
+      'artifacts/scaffolding/plan.json': JSON.stringify(PLAN),
+    });
+    await app.page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(app.page.getByTestId('sc-plan-task-1')).toContainText('docs/readme.md');
+    await expect(app.page.getByTestId('sc-plan-issues')).toContainText('1.1 and 1.2 both own docs/');
+    await app.page.getByTestId('sc-env-recheck').click();
+    await expect(app.page.getByTestId('sc-env-Bazel')).toContainText('Check it yourself');
+    await scaffolding.approve.click();
+    await expect(app.page.getByText('plan.json is missing or has issues')).toBeVisible();
+    await expect(scaffolding.stage('plan')).toHaveClass(/is-current/);
+  });
+});

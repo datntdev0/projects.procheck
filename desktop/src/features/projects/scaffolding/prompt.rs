@@ -2,12 +2,15 @@
 //! write with its template, the inputs the user chose and the documents of earlier stages. The
 //! wording around them is in `resources/prompts/scaffolding-stage.{vi,en}.md`.
 use super::Stage;
+use super::target::Target;
 use crate::features::projects::DocumentLanguage;
 use crate::features::projects::artifacts::prompt::{fill, phase_prompt};
 use crate::features::projects::customization::ScaffoldingCustomization;
 
 const TEMPLATE_VI: &str = include_str!("../../../../resources/prompts/scaffolding-stage.vi.md");
 const TEMPLATE_EN: &str = include_str!("../../../../resources/prompts/scaffolding-stage.en.md");
+const PLAN_VI: &str = include_str!("../../../../resources/prompts/scaffolding-plan.vi.md");
+const PLAN_EN: &str = include_str!("../../../../resources/prompts/scaffolding-plan.en.md");
 
 struct Words {
     none: &'static str,
@@ -38,12 +41,20 @@ pub struct KickoffInput<'a> {
     pub stage: Stage,
     pub inputs: &'a [String],
     pub previous: &'a [String],
+    pub target: Option<&'a Target>,
 }
 
 pub fn kickoff(input: &KickoffInput<'_>) -> String {
-    let (words, template) = match input.language {
-        DocumentLanguage::Vi => (&VI, TEMPLATE_VI),
-        DocumentLanguage::En => (&EN, TEMPLATE_EN),
+    let (words, template, plan) = match input.language {
+        DocumentLanguage::Vi => (&VI, TEMPLATE_VI, PLAN_VI),
+        DocumentLanguage::En => (&EN, TEMPLATE_EN, PLAN_EN),
+    };
+    let extra = match (input.stage, input.target) {
+        (Stage::Plan, Some(target)) => {
+            let section = fill(plan, &[("worktree", &target.worktree), ("branch", &target.branch), ("base", &target.base)]);
+            format!("{}\n\n", section.trim_end())
+        }
+        _ => String::new(),
     };
     let customization = input.phase.stages.iter().find(|s| s.id == input.stage.key());
     let template_line = match customization.and_then(|s| s.template.as_ref()) {
@@ -61,6 +72,7 @@ pub fn kickoff(input: &KickoffInput<'_>) -> String {
             ("template", &template_line),
             ("inputs", &list(input.inputs, words)),
             ("previous", &list(input.previous, words)),
+            ("extra", &extra),
         ],
     )
 }
@@ -89,11 +101,40 @@ mod tests {
             stage: Stage::Design,
             inputs: &inputs,
             previous: &[],
+            target: None,
         });
         assert!(prompt.contains("## Current stage: Design"));
         assert!(prompt.contains("Write artifacts/scaffolding/architecture-overview.md."));
         assert!(prompt.contains(".procheck/templates/scaffolding/design.md"));
         assert!(prompt.contains("- artifacts/initial/scope/scope.md\n- sources/brief.md"));
         assert!(!prompt.contains("{client}"));
+        assert!(!prompt.contains("{extra}") && !prompt.contains("plan.json"));
+    }
+
+    #[test]
+    fn the_plan_kickoff_points_at_the_worktree_and_the_plan_file() {
+        let phase = defaults::scaffolding(DocumentLanguage::Vi);
+        let target = Target {
+            path: "D:/src/app".into(),
+            kind: super::super::target::TargetKind::Existing,
+            base: "main".into(),
+            branch: "scaffold/initial".into(),
+            worktree: r"C:\p\.procheck\worktrees\scaffold".into(),
+            dirty: false,
+        };
+        let previous = ["artifacts/scaffolding/architecture-overview.md".to_owned()];
+        let prompt = kickoff(&KickoffInput {
+            language: DocumentLanguage::Vi,
+            project: "Billing",
+            client: Some("Acme"),
+            phase: &phase,
+            stage: Stage::Plan,
+            inputs: &[],
+            previous: &previous,
+            target: Some(&target),
+        });
+        assert!(prompt.contains(r"C:\p\.procheck\worktrees\scaffold (nhánh scaffold/initial, tạo từ main)"));
+        assert!(prompt.contains("artifacts/scaffolding/plan.json"));
+        assert!(prompt.contains("- artifacts/scaffolding/architecture-overview.md"));
     }
 }

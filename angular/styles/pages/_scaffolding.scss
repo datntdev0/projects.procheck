@@ -91,3 +91,37 @@
     .sc-cols { grid-template-columns: minmax(0, 1fr); }
   }
 }
+
+// Plan stage: the target repository, the structured plan and the environment check.
+.scaffolding-page {
+  .sc-target, .sc-inputs, .sc-plan-panel { margin-bottom: var(--space-4); }
+  .sc-plan-panel { margin-top: var(--space-4); }
+  .sc-target-info { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px var(--space-4); margin: 0; padding: 10px var(--space-4); font-size: var(--text-xs); }
+  .sc-target-info dt { color: var(--fg-subtle); }
+  .sc-target-info dd { margin: 0; overflow-wrap: anywhere; }
+  .sc-target-warn { display: flex; gap: 6px; align-items: center; padding: 0 var(--space-4) 10px; color: var(--warning-fg); }
+  .sc-target-pick { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; padding: 10px var(--space-4); }
+  .sc-target-pick input { flex: 1 1 260px; min-width: 0; font-size: var(--text-xs); padding: 6px 8px; border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--bg-surface); color: var(--fg-default); }
+  .sc-plan-issues { list-style: none; margin: 0; padding: 8px var(--space-4); display: flex; flex-direction: column; gap: 4px; background: var(--danger-soft, var(--bg-surface-2)); border-bottom: 1px solid var(--border-subtle); font-size: var(--text-xs); color: var(--danger-fg); }
+  .sc-plan-issues li { display: flex; gap: 6px; align-items: center; }
+  .sc-plan-tasks { list-style: none; margin: 0; padding: 0; }
+  .sc-plan-tasks > li { padding: 10px var(--space-4); border-bottom: 1px solid var(--border-subtle); }
+  .sc-plan-tasks > li.is-done .n { background: var(--success); color: var(--fg-on-brand); border-color: var(--success); }
+  .sc-task-head { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
+  .sc-task-head .n { width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--border-default); display: inline-flex; align-items: center; justify-content: center; font-size: var(--text-2xs); flex-shrink: 0; }
+  .sc-task-meta { margin: 4px 0 0 28px; color: var(--fg-muted); overflow-wrap: anywhere; }
+  .sc-subtasks { list-style: none; margin: 6px 0 0 28px; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+  .sc-subtasks li { display: flex; gap: var(--space-2); font-size: var(--text-xs); align-items: baseline; }
+  .sc-subtasks .owns { color: var(--brand-fg); }
+  .sc-plan-h { display: flex; align-items: center; gap: var(--space-2); padding: 8px var(--space-4); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: .06em; font-weight: var(--weight-semibold); color: var(--fg-muted); background: var(--bg-surface-2); border-bottom: 1px solid var(--border-subtle); }
+  .sc-plan-dod, .sc-plan-out { list-style: none; margin: 0; padding: 0; }
+  .sc-plan-dod li, .sc-plan-out li { display: flex; gap: var(--space-3); padding: 7px var(--space-4); font-size: var(--text-sm); border-bottom: 1px solid var(--border-subtle); }
+  .sc-env-table { width: 100%; border-collapse: collapse; font-size: var(--text-xs); }
+  .sc-env-table th, .sc-env-table td { text-align: left; padding: 6px var(--space-4); border-bottom: 1px solid var(--border-subtle); }
+  .sc-env-table th { color: var(--fg-subtle); font-weight: var(--weight-medium); }
+  .sc-env-table td pc-icon { margin-right: 6px; vertical-align: -2px; }
+  .sc-env-table .is-ok td:last-child { color: var(--success-fg); }
+  .sc-env-table .is-missing td:last-child, .sc-env-table .is-outdated td:last-child { color: var(--danger-fg); }
+  .sc-env-table .is-unknown td:last-child { color: var(--warning-fg); }
+  .sc-env-none { padding: 10px var(--space-4); }
+}

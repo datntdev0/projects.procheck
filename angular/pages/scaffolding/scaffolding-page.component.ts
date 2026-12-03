@@ -55,6 +55,9 @@ export const STAGE_PARAM = 'stage';
                     [stage]="stageView"
                     [candidates]="state.candidates"
                     [agent]="state.agent ?? 'claude'"
+                    [target]="state.target"
+                    [plan]="state.plan"
+                    [environment]="state.environment"
                     (viewChange)="view.set($event)"
                     (turnEnded)="load(current.id)"
                   />

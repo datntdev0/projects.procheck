@@ -10,6 +10,8 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 
 use super::prompt::{self, KickoffInput};
+use super::target::{self, Target};
+use super::{environment, plan, preparation};
 use super::state::{self, Approval};
 use super::{SCAFFOLDING_DIR, ScaffoldingError, Stage, document_version, require_open};
 use crate::agents::asks::AskBroker;
@@ -74,8 +76,11 @@ pub fn start(ctx: &StageContext<'_>, project_id: &str, stage: Stage, chosen: &[S
     if state::read(&loaded.dirs)?.record(stage).session.is_some() {
         return Err(ScaffoldingError::InvalidStage);
     }
+    if stage == Stage::Plan && !state::read(&loaded.dirs)?.target.as_ref().is_some_and(target::worktree_ready) {
+        return Err(ScaffoldingError::NoTarget);
+    }
     let candidates = super::inputs::candidates(&loaded)?;
-    let inputs = super::inputs::choose(&candidates, chosen).ok_or(ScaffoldingError::InvalidInputs)?;
+    let inputs = super::inputs::choose(&candidates, chosen, stage == Stage::Design).ok_or(ScaffoldingError::InvalidInputs)?;
     let settings = loaded.settings.as_ref().ok_or(artifacts::ArtifactsError::NotReady)?;
     let store = ctx.stores.open(&loaded.dirs)?;
     let chat = store.create(settings.cli, settings.model.clone(), Some(project_id.to_owned()))?;
@@ -99,12 +104,13 @@ pub fn send(
     emit: &mut dyn FnMut(ChatEvent),
 ) -> Result<TurnResult, ScaffoldingError> {
     let loaded = open_stage(ctx.registry, project_id, stage)?;
-    let record = state::read(&loaded.dirs)?.record(stage);
+    let state = state::read(&loaded.dirs)?;
+    let record = state.record(stage);
     let session = record.session.clone().ok_or(ScaffoldingError::InvalidStage)?;
     let store = ctx.stores.open(&loaded.dirs)?;
     let message = match text {
         Some(text) => text.to_owned(),
-        None if store.get(&session)?.message_count == 0 => kickoff(&loaded, stage, &record.inputs)?,
+        None if store.get(&session)?.message_count == 0 => kickoff(&loaded, stage, &record.inputs, state.target.as_ref())?,
         None => return Err(ScaffoldingError::InvalidStage),
     };
 
@@ -157,6 +163,9 @@ pub fn approve(registry: &ProjectRegistry, project_id: &str, stage: Stage, runni
         return Err(ScaffoldingError::InvalidStage);
     }
     commit_user_edits(&loaded.dirs, stage)?;
+    if stage == Stage::Plan {
+        require_plan_ready(&loaded)?;
+    }
     let commit = history::head(&loaded.dirs).map(|h| history::short(&h).to_owned());
     state::update(&loaded.dirs, |state| {
         state.stages.entry(stage).or_default().approved = Some(Approval { at: now(), commit });
@@ -182,7 +191,7 @@ fn open_stage(registry: &ProjectRegistry, project_id: &str, stage: Stage) -> Res
     Ok(loaded)
 }
 
-fn kickoff(loaded: &Loaded, stage: Stage, inputs: &[String]) -> Result<String, ScaffoldingError> {
+fn kickoff(loaded: &Loaded, stage: Stage, inputs: &[String], target: Option<&Target>) -> Result<String, ScaffoldingError> {
     let language = loaded.manifest.document_language.ok_or(artifacts::ArtifactsError::NotSupported)?;
     let phase = scaffolding_customization(loaded)?;
     let previous: Vec<String> = super::STAGES[..stage.index()]
@@ -198,6 +207,7 @@ fn kickoff(loaded: &Loaded, stage: Stage, inputs: &[String]) -> Result<String, S
         stage,
         inputs,
         previous: &previous,
+        target,
     }))
 }
 
@@ -232,8 +242,26 @@ fn record_round(loaded: &Loaded, stage: Stage, result: &TurnResult) -> Result<()
         ("Procheck-Cli", cli),
         ("Procheck-Model", model.as_str()),
     ];
+    if stage == Stage::Plan {
+        preparation::store_environment(&loaded)?;
+    }
     history::commit(&loaded.dirs, &[SCAFFOLDING_DIR, STATE_FILE], &subject, &trailers)?;
     log::info!("scaffolding {}: round {round} committed", stage.key());
+    Ok(())
+}
+
+/// The plan can be approved: its file has no issues, every tool is there and the worktree exists.
+fn require_plan_ready(loaded: &Loaded) -> Result<(), ScaffoldingError> {
+    let plan = super::read_plan(loaded)?.ok_or(ScaffoldingError::PlanInvalid)?;
+    if !plan::validate(&plan).is_empty() {
+        return Err(ScaffoldingError::PlanInvalid);
+    }
+    if !state::read(&loaded.dirs)?.target.as_ref().is_some_and(target::worktree_ready) {
+        return Err(ScaffoldingError::NoTarget);
+    }
+    if !environment::ready(&preparation::store_environment(loaded)?) {
+        return Err(ScaffoldingError::EnvironmentNotReady);
+    }
     Ok(())
 }
 
