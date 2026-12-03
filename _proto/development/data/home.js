@@ -1,0 +1,36 @@
+PC.i18n.extend({
+  en: { 'dev.att.answer': 'Answer master', 'dev.att.approve': 'Approve design', 'dev.att.permission': 'Answer agent', 'dev.att.gate': 'See gate report', 'dev.att.pr': 'Review PR', 'dev.att.signoff': 'Sign off', 'dev.att.start': 'Start feature', 'dev.att.console': 'Open console' },
+  vi: { 'dev.att.answer': 'Trả lời master', 'dev.att.approve': 'Duyệt thiết kế', 'dev.att.permission': 'Trả lời agent', 'dev.att.gate': 'Xem báo cáo cổng', 'dev.att.pr': 'Review PR', 'dev.att.signoff': 'Nghiệm thu', 'dev.att.start': 'Bắt đầu feature', 'dev.att.console': 'Mở bảng điều khiển' },
+});
+PC.data.home = {
+  attention: [
+    { project: 'lotus-pay', tone: 'info', icon: 'message-circle-question', id: 'LP-161', route: 'feature/design?id=LP-161', cta: 'dev.att.answer', ago: ['min', 6],
+      title: { en: 'The master asks about LP-161 before it designs', vi: 'Master hỏi về LP-161 trước khi thiết kế' },
+      meta: { en: 'Merchant API key rotation · keep old keys valid for 24 hours or 7 days?', vi: 'Xoay vòng API key của merchant · giữ khoá cũ hiệu lực 24 giờ hay 7 ngày?' } },
+    { project: 'lotus-pay', tone: 'warning', icon: 'drafting-compass', id: 'LP-158', route: 'feature/design?id=LP-158', cta: 'dev.att.approve', ago: ['hour', 1],
+      title: { en: 'LP-158 design waits for your approval', vi: 'Thiết kế LP-158 chờ bạn duyệt' },
+      meta: { en: 'Refund API: partial and full refunds · 3 plan tasks', vi: 'Refund API: hoàn tiền một phần và toàn phần · 3 task trong kế hoạch' } },
+    { project: 'lotus-pay', tone: 'info', icon: 'hand', id: 'LP-155', route: 'feature/implement?id=LP-155', cta: 'dev.att.permission', ago: ['min', 3],
+      title: { en: 'A subagent asks permission to run a migration', vi: 'Một subagent xin quyền chạy migration' },
+      meta: { en: 'Rate limiting on public API · 3 agents implementing · plan task 1 of 3 done', vi: 'Giới hạn tốc độ cho API công khai · 3 agent đang triển khai · xong task 1/3' } },
+    { project: 'lotus-pay', tone: 'danger', icon: 'shield-x', id: 'LP-151', route: 'feature/gateway?id=LP-151', cta: 'dev.att.gate', ago: ['hour', 2],
+      title: { en: 'LP-151 failed the gateway: 5 of 7 rules passed', vi: 'LP-151 không qua cổng chất lượng: đạt 5/7 quy tắc' },
+      meta: { en: 'Coverage 71% is below 80% on new code · 1 high SAST finding', vi: 'Độ phủ 71% thấp hơn 80% trên code mới · 1 lỗi SAST mức cao' } },
+    { project: 'lotus-pay', tone: 'warning', icon: 'git-pull-request', id: 'LP-142', route: 'feature/review?id=LP-142', cta: 'dev.att.pr', ago: ['min', 12],
+      title: { en: 'PR #318 waits for your review', vi: 'PR #318 chờ bạn review' },
+      meta: { en: 'Merchant KYC document upload · gate passed · 14 files · tests 12/12', vi: 'Upload tài liệu KYC của merchant · đã qua cổng · 14 file · test 12/12' } },
+    { project: 'lotus-pay', tone: 'info', icon: 'clipboard-check', id: 'LP-144', route: 'feature/devtest?id=LP-144', cta: 'dev.att.signoff', ago: ['hour', 1],
+      title: { en: 'LP-144 is on dev and needs your sign-off', vi: 'LP-144 đã lên dev và cần bạn nghiệm thu' },
+      meta: { en: 'PR #316 merged · smoke tests running on dev.lotuspay.vn', vi: 'PR #316 đã merge · đang chạy smoke test trên dev.lotuspay.vn' } },
+    { project: 'mekong', tone: 'info', icon: 'play', id: 'MR-104', route: 'feature/design?id=MR-104&start=1', cta: 'dev.att.start', ago: ['hour', 3],
+      title: { en: 'Start the first feature: product catalogue API', vi: 'Bắt đầu feature đầu tiên: API danh mục sản phẩm' },
+      meta: { en: '16 features queued from the SOW · up to 4 run in parallel · nothing has started yet', vi: '16 feature đang chờ từ SOW · chạy song song tối đa 4 · chưa có feature nào bắt đầu' } },
+    { project: 'mekong', tone: 'info', icon: 'git-fork', id: 'DEV', route: 'development', cta: 'dev.att.console', ago: ['day', 1],
+      title: { en: 'Pick the features to run in parallel', vi: 'Chọn các feature chạy song song' },
+      meta: { en: 'MR-104 and MR-108 do not touch the same services', vi: 'MR-104 và MR-108 không đụng cùng service' } },
+  ],
+  last: {
+    'lotus-pay': { en: '7 features in flight · 4 need you · LP-151 failed the gateway', vi: '7 feature đang chạy · 4 việc cần bạn · LP-151 không qua cổng' },
+    'mekong': { en: '16 features queued · none started yet', vi: '16 feature đang chờ · chưa bắt đầu feature nào' },
+  },
+};
