@@ -2,7 +2,7 @@
 use tauri::{AppHandle, Manager, Runtime};
 
 use super::{CommandError, CommandResult, blocking};
-use crate::features::projects::customization::{self, Customization, CustomizationError, CustomizationView, TemplateChange, TemplateContent};
+use crate::features::projects::customization::{self, Customization, CustomizationError, CustomizationView, TemplateChange, TemplateContent, TemplatePhase};
 use crate::features::projects::registry::ProjectRegistry;
 
 impl From<CustomizationError> for CommandError {
@@ -19,7 +19,7 @@ pub async fn projects_customization_get<R: Runtime>(app: AppHandle<R>, id: Strin
         .map_err(Into::into)
 }
 
-/// Saves the Initial phase customization together with its template changes.
+/// Saves the phase customization together with its template changes.
 #[tauri::command]
 pub async fn projects_customization_save<R: Runtime>(
     app: AppHandle<R>,
@@ -34,8 +34,13 @@ pub async fn projects_customization_save<R: Runtime>(
 
 /// Name and text of the template attached to an artifact, for the preview dialog.
 #[tauri::command]
-pub async fn projects_template_read<R: Runtime>(app: AppHandle<R>, id: String, artifact_id: String) -> CommandResult<TemplateContent> {
-    blocking(move || customization::read_template(&app.state::<ProjectRegistry>(), &id, &artifact_id))
+pub async fn projects_template_read<R: Runtime>(
+    app: AppHandle<R>,
+    id: String,
+    phase: Option<TemplatePhase>,
+    artifact_id: String,
+) -> CommandResult<TemplateContent> {
+    blocking(move || customization::read_template(&app.state::<ProjectRegistry>(), &id, phase.unwrap_or_default(), &artifact_id))
         .await?
         .map_err(Into::into)
 }

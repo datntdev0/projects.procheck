@@ -46,6 +46,7 @@ export class ProjectSettingsPage {
   readonly deleteButton: Locator;
   readonly deleteInput: Locator;
   readonly deleteConfirm: Locator;
+  readonly phases: Locator;
 
   constructor(private readonly page: Page) {
     this.root = page.getByTestId('project-settings-page');
@@ -63,6 +64,11 @@ export class ProjectSettingsPage {
     this.deleteButton = page.getByTestId('ps-delete');
     this.deleteInput = page.getByTestId('ps-delete-input');
     this.deleteConfirm = page.getByTestId('ps-delete-confirm');
+    this.phases = page.getByTestId('ps-cz-phases');
+  }
+
+  customizationStep(id: string): Locator {
+    return this.page.getByTestId(`ps-cz-step-${id}`);
   }
 
   /** Opens the page from the project sidebar. */

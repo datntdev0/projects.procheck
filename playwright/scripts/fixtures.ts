@@ -1,6 +1,7 @@
 import { test as base } from '@playwright/test';
 
 import { ProjectOverviewPage, ProjectSettingsPage } from '../pages/project.ts';
+import { ScaffoldingPage } from '../pages/scaffolding.ts';
 import { SettingsPage } from '../pages/settings.ts';
 import { SourcesPage } from '../pages/sources.ts';
 import { ShellPage } from '../pages/shell.ts';
@@ -13,6 +14,7 @@ export interface Ui {
   overview: ProjectOverviewPage;
   projectSettings: ProjectSettingsPage;
   sources: SourcesPage;
+  scaffolding: ScaffoldingPage;
 }
 
 interface Fixtures {
@@ -61,6 +63,9 @@ export const test = base.extend<Fixtures>({
       },
       get sources() {
         return new SourcesPage(app.page);
+      },
+      get scaffolding() {
+        return new ScaffoldingPage(app.page);
       },
     });
   },

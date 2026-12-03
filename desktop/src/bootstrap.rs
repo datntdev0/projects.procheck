@@ -66,6 +66,7 @@ pub fn run() {
             commands::projects::projects_delete,
             commands::projects::projects_reveal,
             commands::projects::projects_open_in_vscode,
+            commands::scaffolding::projects_scaffolding_get,
             commands::settings::settings_get,
             commands::settings::settings_save,
             commands::settings::settings_pick_folder,

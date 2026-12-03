@@ -36,6 +36,14 @@ export interface StepView {
   artifacts: ArtifactView[];
 }
 
+export interface StageView {
+  id: string;
+  instructions: string;
+  custom: boolean;
+  template: TemplateView | null;
+  canRestore: boolean;
+}
+
 /** Built-in definition of one step. */
 export interface StepDefinition {
   id: string;
@@ -69,8 +77,8 @@ const step = (phase: string, id: string, icon: string, artifacts: TranslationKey
 });
 
 /**
- * Steps of each phase. Only Initial is customizable for now: its prompt, instructions and artifacts come from the
- * project (bundled defaults seeded when it is created). Scaffolding and SDLC are kept for when they are enabled.
+ * Steps of each phase. Initial and Scaffolding are customizable: their prompt, instructions and templates come from
+ * the project (bundled defaults seeded when it is created). SDLC is kept for when it is enabled.
  */
 export const PHASES: PhaseDefinition[] = [
   {
@@ -93,14 +101,11 @@ export const PHASES: PhaseDefinition[] = [
     icon: 'blocks',
     segment: 'scaffolding',
     optional: true,
-    prompt: 'cz.release.prompt',
     steps: [
-      step('release', 'structure', 'folder-tree', ['cz.art.arch', 'cz.art.adr']),
-      step('release', 'skeleton', 'boxes'),
-      step('release', 'iac', 'server-cog', ['cz.art.runbook']),
-      step('release', 'cicd', 'workflow'),
-      step('release', 'devcontainer', 'container'),
-      step('release', 'linttest', 'flask-conical'),
+      { id: 'design', icon: 'drafting-compass', name: 'sc.stage.design', artifacts: [] },
+      { id: 'plan', icon: 'list-checks', name: 'sc.stage.plan', artifacts: [] },
+      { id: 'build', icon: 'hammer', name: 'sc.stage.build', artifacts: [] },
+      { id: 'verify', icon: 'shield-check', name: 'sc.stage.verify', artifacts: [] },
     ],
   },
   {
@@ -119,8 +124,8 @@ export const PHASES: PhaseDefinition[] = [
   },
 ];
 
-/** The phase customized in Project settings. */
 export const INITIAL_PHASE = PHASES[0];
+export const SCAFFOLDING_PHASE = PHASES[1];
 
 /** Size label of a template. */
 export function fileSizeLabel(bytes: number): string {

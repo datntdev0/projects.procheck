@@ -5,6 +5,7 @@ pub mod chats;
 pub mod customization;
 pub mod diagnostics;
 pub mod projects;
+pub mod scaffolding;
 pub mod settings;
 pub mod sources;
 pub mod storage;

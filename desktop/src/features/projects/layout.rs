@@ -16,6 +16,8 @@ const SOURCES_CATALOG_FILE: &str = "sources.json";
 const INDEX_DIR: &str = "index";
 const TEMPLATES_DIR: &str = "templates";
 const INITIAL_PHASE_DIR: &str = "initial";
+const SCAFFOLDING_PHASE_DIR: &str = "scaffolding";
+const SCAFFOLDING_STATE_FILE: &str = "scaffolding.json";
 const ARTIFACTS_FILE: &str = "artifacts.json";
 
 /// Well-known locations inside a project directory.
@@ -102,6 +104,18 @@ impl ProjectDirectories {
 
     pub fn template_file(&self, artifact_id: &str) -> PathBuf {
         self.initial_templates_dir().join(format!("{artifact_id}.md"))
+    }
+
+    pub fn scaffolding_templates_dir(&self) -> PathBuf {
+        self.templates_dir().join(SCAFFOLDING_PHASE_DIR)
+    }
+
+    pub fn scaffolding_template_file(&self, stage_id: &str) -> PathBuf {
+        self.scaffolding_templates_dir().join(format!("{stage_id}.md"))
+    }
+
+    pub fn scaffolding_state_file(&self) -> PathBuf {
+        self.procheck_dir().join(SCAFFOLDING_STATE_FILE)
     }
 
     /// Folders every new project starts with.

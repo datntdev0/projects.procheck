@@ -2,7 +2,7 @@ import { Injectable, inject } from '@angular/core';
 
 import { DesktopIpcService } from '@shared/desktop/desktop-ipc.service';
 
-import { Customization, CustomizationView, TemplateChange, TemplateContent } from './customization.model';
+import { Customization, CustomizationView, TemplateChange, TemplateContent, TemplatePhase } from './customization.model';
 
 /** Phase customization of a project: `.procheck\settings.json` → `customization` and `.procheck\templates\`. */
 @Injectable({ providedIn: 'root' })
@@ -18,7 +18,7 @@ export class CustomizationService {
     return this.ipc.invoke<Customization>('projects_customization_save', { id, customization, templates });
   }
 
-  readTemplate(id: string, artifactId: string): Promise<TemplateContent> {
-    return this.ipc.invoke<TemplateContent>('projects_template_read', { id, artifactId });
+  readTemplate(id: string, phase: TemplatePhase, artifactId: string): Promise<TemplateContent> {
+    return this.ipc.invoke<TemplateContent>('projects_template_read', { id, phase, artifactId });
   }
 }

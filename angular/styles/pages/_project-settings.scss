@@ -31,6 +31,8 @@
 
   /* ---------- Customization: one panel; tabs per phase; each step a ruled section ---------- */
   .cz-state { padding: var(--space-5) var(--space-4); }
+  .cz-phases { padding: 12px var(--space-4) 0; }
+  .cz-stage-tpl { padding: 6px 0; border-bottom: 1px solid var(--border-subtle); }
   .fl-bar { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; padding: 8px var(--space-4); border-bottom: 1px solid var(--border-subtle); background: var(--bg-surface-2); }
   .cz-prompt { display: flex; flex-direction: column; gap: var(--space-2); padding: 12px var(--space-4) 14px; }
   .cz-prompt .fs-block-head { margin-bottom: 0; }

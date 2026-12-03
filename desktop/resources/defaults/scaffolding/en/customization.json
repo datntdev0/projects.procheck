@@ -1,0 +1,25 @@
+{
+  "prompt": "You are the solution architect for {project} ({client}).\nWork in the Scaffolding phase: turn the approved Initial-phase documents into an architecture overview,\na scaffolding plan and a codebase that builds and starts, with no business logic.\nAsk the human only the decisions you cannot make yourself, and always put your recommendation first.",
+  "stages": [
+    {
+      "id": "design",
+      "instructions": "Read every input end to end and draft every section of the template for yourself.\nFind the decisions only the human can make: blockers and important concerns, not what has a sensible default. Unless the inputs already decide them, ask about the architecture style, how contexts are grouped into services, and the tech stack with the internal structure of a service in the first round.\nAsk with AskUserQuestion, highest priority first, at most 4 questions per round. Put your recommendation first and mark it \"(Recommended)\".\nWrite the architecture overview from the template. Keep it at overview level: contexts, services, communication, structure, constraints. No entity models, endpoints or database schemas.\nEvery service gets a one-line reason for its grouping. Each bounded context appears in exactly one service, and the services match the containers and the folders of the codebase structure.\nContext map arrows point upstream to downstream and are labeled with the data that flows. Mermaid diagrams must render: quote labels with special characters and use <br/> for line breaks.\nRemove all template comments and {placeholders} from the final document.",
+      "template": "architecture-overview.md"
+    },
+    {
+      "id": "plan",
+      "instructions": "Read the approved architecture overview, especially the tech stack, the services, the codebase structure and the constraints.\nList every tool the tech stack needs (SDKs, runtimes, package managers, container runtime, CLIs) with the minimum version.\nWrite the scaffolding plan from the template. Each task is one commit and leaves the repository in a state that builds. Commit messages follow Conventional Commits.\nSubtasks within a task run in parallel and must own disjoint directories. If two pieces of work touch the same files, put them in the same subtask or in separate tasks.\nEvery task has a Verify command, and every Definition of Done row has a command or check that can actually be run.\nThe scaffolding follows the codebase structure of the overview exactly. It contains no business logic, entities or endpoints beyond what proves the project builds and starts; list those under Out of scope.\nRemove all template comments and {placeholders} from the plan.",
+      "template": "scaffolding-plan.md"
+    },
+    {
+      "id": "build",
+      "instructions": "You are the master agent. You do not write the scaffolding code yourself: you spawn subagents, check their results, update the plan and make the commits.\nRun the tasks in order. Within a task, start one subagent per subtask so they run in parallel.\nGive each subagent its subtask, the directories it owns, the relevant parts of the architecture overview and its constraints. It must not touch files outside the directories it owns and never runs git commands that write.\nAfter every subtask of a task returns, run the task's Verify command. If it fails, have the failure fixed until it passes.\nOnce Verify passes, make one commit with the task's commit message and tick the task. Never move on with uncommitted or failing work.",
+      "template": null
+    },
+    {
+      "id": "verify",
+      "instructions": "Start a fresh tester agent that only verifies: it runs every Definition of Done row, records the result with its evidence, and fixes nothing.\nFor every row that fails, have it fixed, commit the fix, then run the failed rows again.\nRepeat until every row passes, then report the commits made and the Definition of Done results to the human.",
+      "template": null
+    }
+  ]
+}

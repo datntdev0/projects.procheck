@@ -16,6 +16,7 @@ import { ProjectPageComponent } from '@pages/project/project-page.component';
 import { ProjectOverviewPageComponent } from '@pages/project-overview/project-overview-page.component';
 import { ProjectSettingsPageComponent } from '@pages/project-settings/project-settings-page.component';
 import { ProjectsPageComponent } from '@pages/projects/projects-page.component';
+import { STAGE_PARAM, ScaffoldingPageComponent } from '@pages/scaffolding/scaffolding-page.component';
 import { SettingsPageComponent } from '@pages/settings/settings-page.component';
 import { SourcesPageComponent } from '@pages/sources/sources-page.component';
 import { SplashPageComponent } from '@pages/splash/splash-page.component';
@@ -29,13 +30,20 @@ const PROJECT_PAGE_COMPONENTS: Partial<Record<string, Type<unknown>>> = {
   overview: ProjectOverviewPageComponent,
   artifacts: ArtifactsPageComponent,
   initial: InitialPhasePageComponent,
+  scaffolding: ScaffoldingPageComponent,
   settings: ProjectSettingsPageComponent,
   sources: SourcesPageComponent,
 };
 
+const PROJECT_PAGE_PARAMS: Partial<Record<string, string>> = {
+  scaffolding: STAGE_PARAM,
+};
+
 function projectPageRoute(page: ProjectNavItem): Route {
   const component = PROJECT_PAGE_COMPONENTS[page.segment] ?? ProjectPageComponent;
-  return { path: page.segment, component, data: projectPageData(page), title: 'Project · Procheck' };
+  const param = PROJECT_PAGE_PARAMS[page.segment];
+  const children: Routes | undefined = param ? [{ path: '', children: [] }, { path: `:${param}`, children: [] }] : undefined;
+  return { path: page.segment, component, data: projectPageData(page), title: 'Project · Procheck', children };
 }
 
 export const routes: Routes = [
