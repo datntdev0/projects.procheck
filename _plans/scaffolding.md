@@ -149,13 +149,13 @@ Phase Scaffolding (id `release` trong `ProjectPhase`) lấy kết quả đã ch�
 **Xong khi:** có plan được duyệt, môi trường đều OK, worktree đã sẵn sàng.
 
 **Đã làm (2026-12-03):**
-- 2.1: `scaffolding/target.rs`. Liên kết repo có sẵn (phải có ít nhất một commit; repo có thay đổi chưa commit thì chỉ cảnh báo, vì worktree không đụng tới chúng) hoặc tạo `<project>epository\` bằng `git init` và một commit rỗng. Đường dẫn được ghi vào `procheck.json` (`repository`) để SDLC dùng chung. Đổi repo đích chỉ được khi phiên Plan chưa bắt đầu.
+- 2.1: `scaffolding/target.rs`. Liên kết repo có sẵn (phải có ít nhất một commit; repo có thay đổi chưa commit thì chỉ cảnh báo, vì worktree không đụng tới chúng) hoặc tạo `<project>\repository\` bằng `git init` và một commit rỗng. Đường dẫn được ghi vào `procheck.json` (`repository`) để SDLC dùng chung. Đổi repo đích chỉ được khi phiên Plan chưa bắt đầu.
 - 2.2: `git worktree add -B scaffold/initial .procheck/worktrees/scaffold <base>`. Hàm worktree nằm trong `target.rs` thay vì `infra/git.rs`, vì `infra/git.rs` chỉ lo chạy git. Có kiểm tra worktree còn được đăng ký và còn trên đĩa.
 - 2.3: `scaffolding/environment.rs`. Agent chỉ khai báo `environment: [{ tool, minVersion }]` trong `plan.json`. Procheck dùng bảng lệnh dò phiên bản của riêng mình (node, npm, pnpm, yarn, java, mvn, gradle, dotnet, python, go, cargo, docker, git) và so sánh theo từng số. Công cụ lạ là `unknown`: không chặn, người dùng tự kiểm tra. Kiểm tra lại sau mỗi vòng của Plan, khi bấm Recheck và lúc duyệt.
 - 2.4 (Q1): dùng phương án file. Agent viết `artifacts/scaffolding/plan.json` (schema có trong brief, `resources/prompts/scaffolding-plan.{vi,en}.md`) cùng với `scaffolding-plan.md` theo template; Procheck không render markdown từ JSON. `plan.json` nằm trong `artifacts/scaffolding/` (thư mục agent được ghi) thay vì `.procheck/scaffolding/`, và có lịch sử theo vòng như tài liệu.
 - 2.5: `scaffolding/plan.rs` kiểm tra plan: có task và DoD, id task không trùng, task có `verify` và subtask, id subtask bắt đầu bằng id task, mỗi subtask có `owns`, và `owns` trong một task không chồng nhau (`src` chứa `src/a`, không phân biệt `\` / `/` và hoa thường). UI hiện task, subtask, `owns`, lệnh verify, DoD, phần ngoài phạm vi, các lỗi của plan và bảng môi trường. Duyệt chỉ được khi plan không lỗi, worktree sẵn sàng và môi trường không thiếu hay quá cũ.
 
-### M3: Orchestrator backend (song song với M1, M2)
+### M3: Orchestrator backend ✅
 
 Theo `agent-orchestrator.md` mục 3. Bước 1 của plan đó (ClaudeHost + AskBroker) đã xong.
 
@@ -170,6 +170,16 @@ Theo `agent-orchestrator.md` mục 3. Bước 1 của plan đó (ClaudeHost + As
 | 3.7 | Contract test với một fake CLI phát `control_request` và gọi MCP | Bắt buộc, vì giao thức host chưa có tài liệu chính thức |
 
 **Xong khi:** một test tích hợp với fake CLI chạy được master → spawn 2 subagent → verify → commit → tick.
+
+**Đã làm (2026-12-03):**
+- 3.1: `features/orchestrator/store.rs`. Mỗi run nằm trong `.procheck\runs\scaffolding\<run>\` (tách khỏi log của Initial ở `runs\*.json`): `run.json`, `events.jsonl`, `asks.jsonl` (audit của AskBroker), `mcp.json`, `verify\task-N-k.log`. Event và câu hỏi đẩy lên UI qua sự kiện Tauri `orchestrator:notice` (`event` / `ask`).
+- 3.2: `orchestrator/run.rs` và `agent.rs`. Agent của run không dùng `HostRegistry` của chat mà do run giữ: tên, role, model, `owns`, task, state machine. Mỗi agent có một luồng bơm event riêng. Giới hạn 4 agent song song (không tính master). Hai agent đang chạy không được có `owns` chồng nhau.
+- 3.3 (Q3): binary của Procheck chạy `--mcp orchestrator --run <id>` (trước khi Tauri khởi động), nói MCP qua stdio và chuyển từng lời gọi tool về app qua **loopback TCP** kèm token của run (khác Q3 là named pipe: TCP 127.0.0.1 đủ dùng, không cần thêm crate, và token chỉ nằm trong `mcp.json` của run). Master được khởi động với `--mcp-config <run>/mcp.json` và `mcp__procheck` trong `--allowedTools`. Đã thử với Claude Code 2.1.332 thật: tool được gọi không cần xin quyền.
+- 3.4: `orchestrator/tools.rs`. `run_verify` chạy lệnh `verify` của task bằng `cmd /C` trong worktree và lưu output; `run_commit` chạy `git add -A` rồi commit với message của task và trailer `Procheck-Task`, ghi SHA vào `plan.json`; `plan_tick` cần task đã commit; `dod_set` ghi kết quả và bằng chứng vào `plan.json` (`scaffolding/workspace.rs`). Master không có tool trả lời thay người dùng.
+- 3.5 (Q5): `orchestrator/owns.rs`, tách khỏi `asks/policy.rs` vì policy của run cần worktree và `owns` của từng agent. Cho phép: đọc trong worktree và `artifacts/scaffolding/`, sửa file dưới `owns`, lệnh build/test đơn (npm, pnpm, cargo, dotnet, mvn, gradle, go, …) không nối lệnh. Từ chối kèm lý do: sửa ngoài `owns`, git ghi (commit, push, checkout, reset, …). Còn lại đưa cho người dùng. Hàm `contains` / `overlap` của `owns` dùng chung với kiểm tra plan.
+- 3.6: cờ `pauseAfterTask` của run; `agent_spawn` của task chưa bắt đầu trả `paused` và run chuyển sang `paused`.
+- 3.7: `orchestrator/tests.rs` dùng fake host (phát `can_use_tool` và kết thúc lượt theo script trong brief) và gọi tool qua đúng đường MCP → bridge TCP → tool: master spawn 2 subagent, policy cho/không cho, `agent_wait`, verify, commit, tick; câu hỏi chờ người dùng; pause; token giả bị từ chối.
+- Thêm (đáng ra thuộc 4.1): `projects_scaffolding_build` khởi động run với prompt master `resources/prompts/scaffolding-build.{vi,en}.md`, và các command `orchestrator_{run,answer,prompt,interrupt,pause,stop}`. Khi app thoát, run đang chạy thành `interrupted`.
 
 ### M4: Stage Build (cần M2 + M3)
 

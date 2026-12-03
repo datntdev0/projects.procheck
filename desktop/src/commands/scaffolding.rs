@@ -3,12 +3,18 @@
 //! recorded answer; stopping it and answering its requests go through `chats_stop` / `chats_answer`
 //! with the session id.
 use std::path::Path;
+use std::sync::Arc;
 
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Runtime};
 
 use super::{CommandError, CommandResult, blocking};
+use super::orchestrator::notifier;
 use crate::agents::asks::AskBroker;
+use crate::agents::cli::AgentId;
+use crate::features::orchestrator::Orchestrator;
+use crate::features::orchestrator::hosts::ClaudeFactory;
+use crate::features::projects::scaffolding::build::{self, BuildContext};
 use crate::agents::registry::HostRegistry;
 use crate::container::AppDirectories;
 use crate::features::chats::ChatMessage;
@@ -92,6 +98,23 @@ pub async fn projects_scaffolding_recheck<R: Runtime>(app: AppHandle<R>, id: Str
     blocking(move || {
         preparation::recheck(&app.state::<ProjectRegistry>(), &id)?;
         view(&app, &id)
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn projects_scaffolding_build<R: Runtime>(app: AppHandle<R>, id: String) -> CommandResult<String> {
+    blocking(move || {
+        let model = app.state::<SettingsStore>().get().agents.claude.model;
+        let factory = ClaudeFactory { bin: None, home: app.state::<AppDirectories>().cli_dir().join(AgentId::Claude.key()) };
+        let ctx = BuildContext {
+            registry: &app.state::<ProjectRegistry>(),
+            orchestrator: &app.state::<Arc<Orchestrator>>(),
+            factory: Arc::new(factory),
+            notify: notifier(&app),
+            model,
+        };
+        Ok(build::start(&ctx, &id)?)
     })
     .await?
 }

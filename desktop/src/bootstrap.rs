@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
@@ -11,6 +12,7 @@ use crate::container::AppDirectories;
 use crate::features::chats::runner::ChatRuns;
 use crate::features::chats::store::ChatStore;
 use crate::features::projects::artifacts::generate::GenerationRuns;
+use crate::features::orchestrator::Orchestrator;
 use crate::features::projects::scaffolding::session::SessionStores;
 use crate::features::projects::registry::ProjectRegistry;
 use crate::features::settings::SettingsStore;
@@ -75,6 +77,13 @@ pub fn run() {
             commands::scaffolding::projects_scaffolding_approve,
             commands::scaffolding::projects_scaffolding_target,
             commands::scaffolding::projects_scaffolding_recheck,
+            commands::scaffolding::projects_scaffolding_build,
+            commands::orchestrator::orchestrator_run,
+            commands::orchestrator::orchestrator_answer,
+            commands::orchestrator::orchestrator_prompt,
+            commands::orchestrator::orchestrator_interrupt,
+            commands::orchestrator::orchestrator_pause,
+            commands::orchestrator::orchestrator_stop,
             commands::settings::settings_get,
             commands::settings::settings_save,
             commands::settings::settings_pick_folder,
@@ -127,6 +136,7 @@ pub fn run() {
             app.manage(AskBroker::default());
             app.manage(GenerationRuns::default());
             app.manage(SessionStores::default());
+            app.manage(Arc::new(Orchestrator::default()));
             start_idle_reaper(app.handle().clone());
             Ok(())
         })
@@ -143,6 +153,7 @@ fn on_event(app: &AppHandle, event: RunEvent) {
         let hosts = app.state::<HostRegistry>();
         log::info!("stopping {} agent session(s)", hosts.count());
         hosts.stop_all();
+        app.state::<Arc<Orchestrator>>().shutdown();
     }
 }
 

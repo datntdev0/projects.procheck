@@ -7,6 +7,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::features::orchestrator::owns::overlap;
 use crate::infra::storage::{StorageResult, json_file};
 
 pub const PLAN_FILE: &str = "plan.json";
@@ -91,6 +92,10 @@ pub fn read(dir: &Path) -> StorageResult<Option<Plan>> {
     json_file::read(&dir.join(PLAN_FILE))
 }
 
+pub fn write(dir: &Path, plan: &Plan) -> StorageResult<()> {
+    json_file::write(&dir.join(PLAN_FILE), plan)
+}
+
 pub fn validate(plan: &Plan) -> Vec<PlanIssue> {
     let mut issues = Vec::new();
     if plan.tasks.is_empty() {
@@ -134,7 +139,7 @@ fn overlaps(task: &Task) -> Vec<PlanIssue> {
     let mut issues = Vec::new();
     for (i, first) in task.subtasks.iter().enumerate() {
         for second in &task.subtasks[i + 1..] {
-            if let Some(path) = shared_path(&first.owns, &second.owns) {
+            if let Some(path) = overlap(&first.owns, &second.owns) {
                 issues.push(PlanIssue::OverlappingOwns {
                     task: task.id,
                     first: first.id.clone(),
@@ -145,21 +150,6 @@ fn overlaps(task: &Task) -> Vec<PlanIssue> {
         }
     }
     issues
-}
-
-fn shared_path(a: &[String], b: &[String]) -> Option<String> {
-    a.iter().find_map(|x| b.iter().find(|y| contains(x, y) || contains(y, x)).map(|_| x.clone()))
-}
-
-/// Whether the owned path `outer` covers `inner` (`src/` covers `src/app.ts`; `src` covers `src/a`).
-pub fn contains(outer: &str, inner: &str) -> bool {
-    let outer = normalized(outer);
-    let inner = normalized(inner);
-    !outer.is_empty() && (outer == inner || outer == "." || inner.starts_with(&format!("{outer}/")))
-}
-
-fn normalized(path: &str) -> String {
-    path.trim().replace('\\', "/").trim_start_matches("./").trim_end_matches('/').to_lowercase()
 }
 
 #[cfg(test)]
@@ -201,13 +191,5 @@ mod tests {
             PlanIssue::NoOwns { subtask: "2.1".into() },
             PlanIssue::DuplicateTask { id: 1 },
         ]);
-    }
-
-    #[test]
-    fn owned_paths_cover_their_subfolders_only() {
-        assert!(contains("src/", "src/app.ts"));
-        assert!(contains("./src", "SRC/App.ts"));
-        assert!(!contains("src", "srcx/app.ts"));
-        assert!(contains(".", "anything"));
     }
 }

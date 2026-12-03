@@ -123,6 +123,10 @@ impl ProjectDirectories {
         self.chats_dir().join(SCAFFOLDING_PHASE_DIR)
     }
 
+    pub fn scaffolding_runs_dir(&self) -> PathBuf {
+        self.runs_dir().join(SCAFFOLDING_PHASE_DIR)
+    }
+
     /// Folders every new project starts with.
     pub fn scaffold(&self) -> [PathBuf; 6] {
         [

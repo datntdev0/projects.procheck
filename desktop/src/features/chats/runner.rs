@@ -332,6 +332,7 @@ fn start_host(turn: &Turn<'_>, key: &HostKey) -> Result<Arc<dyn AgentHost>, Agen
         bin: turn.ctx.bin.as_deref(),
         home: &turn.home,
         session: turn.chat.session_id.as_deref(),
+        mcp: None,
     };
     Ok(Arc::new(ClaudeHost::start(&config)?))
 }

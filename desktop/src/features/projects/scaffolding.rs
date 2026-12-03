@@ -3,6 +3,7 @@
 //! once every artifact of the sign-off step is approved. A project that starts at SDLC skipped it.
 //! The document stages (Design, Plan) each run one agent session that writes their document into
 //! `artifacts\scaffolding\`; the user reviews and approves it to move on.
+pub mod build;
 pub mod environment;
 pub mod inputs;
 pub mod plan;
@@ -11,6 +12,7 @@ pub mod prompt;
 pub mod session;
 pub mod state;
 pub mod target;
+pub mod workspace;
 
 use serde::{Deserialize, Serialize};
 
@@ -166,6 +168,7 @@ pub enum ScaffoldingError {
     PlanInvalid,
     /// A tool the plan needs is missing or too old.
     EnvironmentNotReady,
+    Build(String),
 }
 
 impl ScaffoldingError {
@@ -184,6 +187,7 @@ impl ScaffoldingError {
             Self::NoTarget => "noTarget",
             Self::PlanInvalid => "planInvalid",
             Self::EnvironmentNotReady => "environmentNotReady",
+            Self::Build(_) => "build",
         }
     }
 }
@@ -204,6 +208,7 @@ impl std::fmt::Display for ScaffoldingError {
             Self::NoTarget => write!(f, "link or create the target repository first"),
             Self::PlanInvalid => write!(f, "the plan is missing or has issues"),
             Self::EnvironmentNotReady => write!(f, "a tool the plan needs is missing or too old"),
+            Self::Build(e) => write!(f, "the build could not start: {e}"),
         }
     }
 }

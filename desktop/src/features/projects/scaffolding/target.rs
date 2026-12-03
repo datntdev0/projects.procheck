@@ -152,7 +152,7 @@ fn link_manifest(dirs: &ProjectDirectories, path: &str) -> Result<(), TargetErro
     json_file::write(&file, &next).map_err(|e| TargetError::Git(HistoryError::Storage(e)))
 }
 
-fn run(dir: &Path, args: &[&str]) -> Result<Output, TargetError> {
+pub fn run(dir: &Path, args: &[&str]) -> Result<Output, TargetError> {
     let mut full: Vec<&OsStr> = vec![OsStr::new("-C"), dir.as_os_str()];
     full.extend(args.iter().map(OsStr::new));
     let output = git::run(full, GIT_TIMEOUT).map_err(|e| match e {

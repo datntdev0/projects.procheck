@@ -10,5 +10,8 @@ mod infra;
 mod shared;
 
 fn main() {
+    if let Some(code) = features::orchestrator::mcp::from_args() {
+        std::process::exit(code);
+    }
     bootstrap::run();
 }

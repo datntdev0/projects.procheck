@@ -4,6 +4,7 @@ pub mod artifacts;
 pub mod chats;
 pub mod customization;
 pub mod diagnostics;
+pub mod orchestrator;
 pub mod projects;
 pub mod scaffolding;
 pub mod settings;

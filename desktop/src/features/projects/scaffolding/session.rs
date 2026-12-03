@@ -211,7 +211,7 @@ fn kickoff(loaded: &Loaded, stage: Stage, inputs: &[String], target: Option<&Tar
     }))
 }
 
-fn scaffolding_customization(loaded: &Loaded) -> Result<&ScaffoldingCustomization, ScaffoldingError> {
+pub(super) fn scaffolding_customization(loaded: &Loaded) -> Result<&ScaffoldingCustomization, ScaffoldingError> {
     loaded
         .settings
         .as_ref()
@@ -251,7 +251,7 @@ fn record_round(loaded: &Loaded, stage: Stage, result: &TurnResult) -> Result<()
 }
 
 /// The plan can be approved: its file has no issues, every tool is there and the worktree exists.
-fn require_plan_ready(loaded: &Loaded) -> Result<(), ScaffoldingError> {
+pub(super) fn require_plan_ready(loaded: &Loaded) -> Result<(), ScaffoldingError> {
     let plan = super::read_plan(loaded)?.ok_or(ScaffoldingError::PlanInvalid)?;
     if !plan::validate(&plan).is_empty() {
         return Err(ScaffoldingError::PlanInvalid);

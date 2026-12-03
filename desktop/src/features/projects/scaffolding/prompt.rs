@@ -1,8 +1,12 @@
 //! The first message of a stage session: the phase prompt, the stage instructions, the document to
 //! write with its template, the inputs the user chose and the documents of earlier stages. The
 //! wording around them is in `resources/prompts/scaffolding-stage.{vi,en}.md`.
+use std::path::Path;
+
 use super::Stage;
+use super::plan::PLAN_FILE;
 use super::target::Target;
+use crate::features::orchestrator::tools::MAX_PARALLEL;
 use crate::features::projects::DocumentLanguage;
 use crate::features::projects::artifacts::prompt::{fill, phase_prompt};
 use crate::features::projects::customization::ScaffoldingCustomization;
@@ -11,6 +15,8 @@ const TEMPLATE_VI: &str = include_str!("../../../../resources/prompts/scaffoldin
 const TEMPLATE_EN: &str = include_str!("../../../../resources/prompts/scaffolding-stage.en.md");
 const PLAN_VI: &str = include_str!("../../../../resources/prompts/scaffolding-plan.vi.md");
 const PLAN_EN: &str = include_str!("../../../../resources/prompts/scaffolding-plan.en.md");
+const BUILD_VI: &str = include_str!("../../../../resources/prompts/scaffolding-build.vi.md");
+const BUILD_EN: &str = include_str!("../../../../resources/prompts/scaffolding-build.en.md");
 
 struct Words {
     none: &'static str,
@@ -77,6 +83,40 @@ pub fn kickoff(input: &KickoffInput<'_>) -> String {
     )
 }
 
+pub struct BuildInput<'a> {
+    pub language: DocumentLanguage,
+    pub project: &'a str,
+    pub client: Option<&'a str>,
+    pub phase: &'a ScaffoldingCustomization,
+    pub project_dir: &'a Path,
+    pub target: &'a Target,
+}
+
+pub fn build_kickoff(input: &BuildInput<'_>) -> String {
+    let template = match input.language {
+        DocumentLanguage::Vi => BUILD_VI,
+        DocumentLanguage::En => BUILD_EN,
+    };
+    let customization = input.phase.stages.iter().find(|s| s.id == Stage::Build.key());
+    fill(
+        template,
+        &[
+            ("phase_prompt", &phase_prompt(&input.phase.prompt, input.project, input.client)),
+            ("instructions", customization.map_or("", |s| s.instructions.trim())),
+            ("worktree", &input.target.worktree),
+            ("branch", &input.target.branch),
+            ("plan", &absolute(input.project_dir, &Stage::Plan.document_path().unwrap_or_default())),
+            ("plan_file", &absolute(input.project_dir, &format!("{}/{PLAN_FILE}", super::SCAFFOLDING_DIR))),
+            ("design", &absolute(input.project_dir, &Stage::Design.document_path().unwrap_or_default())),
+            ("max_parallel", &MAX_PARALLEL.to_string()),
+        ],
+    )
+}
+
+fn absolute(dir: &Path, relative: &str) -> String {
+    dir.join(relative).display().to_string()
+}
+
 fn list(paths: &[String], words: &Words) -> String {
     if paths.is_empty() {
         return words.none.to_owned();
@@ -136,5 +176,29 @@ mod tests {
         assert!(prompt.contains(r"C:\p\.procheck\worktrees\scaffold (nhánh scaffold/initial, tạo từ main)"));
         assert!(prompt.contains("artifacts/scaffolding/plan.json"));
         assert!(prompt.contains("- artifacts/scaffolding/architecture-overview.md"));
+    }
+
+    #[test]
+    fn the_build_kickoff_points_the_master_at_the_worktree_and_the_approved_plan() {
+        let phase = defaults::scaffolding(DocumentLanguage::En);
+        let target = Target {
+            path: "D:/src/app".into(),
+            kind: super::super::target::TargetKind::Existing,
+            base: "main".into(),
+            branch: "scaffold/initial".into(),
+            worktree: "C:/p/.procheck/worktrees/scaffold".into(),
+            dirty: false,
+        };
+        let prompt = build_kickoff(&BuildInput {
+            language: DocumentLanguage::En,
+            project: "Billing",
+            client: None,
+            phase: &phase,
+            project_dir: Path::new("C:/p"),
+            target: &target,
+        });
+        assert!(prompt.contains("Worktree: C:/p/.procheck/worktrees/scaffold (branch scaffold/initial)"));
+        assert!(prompt.contains("plan.json") && prompt.contains("At most 4 run at once"));
+        assert!(!prompt.contains("{plan") && !prompt.contains("{max_parallel}") && !prompt.contains("{design}"));
     }
 }

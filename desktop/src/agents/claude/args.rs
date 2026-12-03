@@ -10,6 +10,12 @@ const AGENT_TOOLS: &str = "Read,Glob,Grep,Write,Edit,Bash";
 const READ_TOOLS: &str = "Read,Glob,Grep";
 const ASK_TOOL: &str = "AskUserQuestion";
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct McpServer<'a> {
+    pub name: &'a str,
+    pub config: &'a Path,
+}
+
 pub fn oneshot(model: Option<&str>, session_id: Option<&str>, access: ToolAccess, cwd: &Path) -> Vec<String> {
     let mut args: Vec<String> = STREAM_ARGS.map(String::from).into();
     args.extend(oneshot_tools(access, cwd));
@@ -17,11 +23,14 @@ pub fn oneshot(model: Option<&str>, session_id: Option<&str>, access: ToolAccess
     args
 }
 
-pub fn hosted(model: Option<&str>, session_id: Option<&str>, access: ToolAccess) -> Vec<String> {
+pub fn hosted(model: Option<&str>, session_id: Option<&str>, access: ToolAccess, mcp: Option<&McpServer<'_>>) -> Vec<String> {
     let mut args: Vec<String> = STREAM_ARGS.map(String::from).into();
     args.extend(["--input-format", "stream-json", "--permission-prompt-tool", "stdio", "--permission-mode", "default"].map(String::from));
-    args.extend(hosted_tools(access));
+    args.extend(hosted_tools(access, mcp));
     args.extend(common(model, session_id));
+    if let Some(mcp) = mcp {
+        args.extend(["--mcp-config".to_owned(), mcp.config.display().to_string()]);
+    }
     args
 }
 
@@ -54,14 +63,21 @@ fn oneshot_tools(access: ToolAccess, cwd: &Path) -> Vec<String> {
     }
 }
 
-fn hosted_tools(access: ToolAccess) -> Vec<String> {
+fn hosted_tools(access: ToolAccess, mcp: Option<&McpServer<'_>>) -> Vec<String> {
     let tools = match access {
         ToolAccess::None => ASK_TOOL.to_owned(),
         ToolAccess::ProjectFiles | ToolAccess::Agent { .. } => format!("{PROJECT_TOOLS},{ASK_TOOL}"),
     };
-    let mut args = vec!["--tools".to_owned(), tools];
+    let mut allowed: Vec<String> = Vec::new();
     if access != ToolAccess::None {
-        args.extend(["--allowedTools".into(), READ_TOOLS.into()]);
+        allowed.push(READ_TOOLS.into());
+    }
+    if let Some(mcp) = mcp {
+        allowed.push(format!("mcp__{}", mcp.name));
+    }
+    let mut args = vec!["--tools".to_owned(), tools];
+    if !allowed.is_empty() {
+        args.extend(["--allowedTools".into(), allowed.join(",")]);
     }
     args
 }
@@ -114,7 +130,7 @@ mod tests {
 
     #[test]
     fn hosted_sessions_ask_before_edits_and_commands() {
-        let args = hosted(Some("sonnet"), Some("ses-1"), ToolAccess::ProjectFiles);
+        let args = hosted(Some("sonnet"), Some("ses-1"), ToolAccess::ProjectFiles, None);
         assert!(args.windows(2).any(|w| w == ["--input-format", "stream-json"]));
         assert!(args.windows(2).any(|w| w == ["--permission-prompt-tool", "stdio"]));
         assert!(args.windows(2).any(|w| w == ["--permission-mode", "default"]));
@@ -125,9 +141,18 @@ mod tests {
 
     #[test]
     fn hosted_general_chats_may_only_ask_questions() {
-        let args = hosted(None, None, ToolAccess::None);
+        let args = hosted(None, None, ToolAccess::None, None);
         assert!(args.windows(2).any(|w| w == ["--tools", ASK_TOOL]));
         assert!(!args.contains(&"--allowedTools".to_owned()));
+    }
+
+    #[test]
+    fn a_master_session_calls_its_mcp_server_without_asking() {
+        let config = Path::new("C:/p/.procheck/runs/run-1/mcp.json");
+        let args = hosted(None, None, ToolAccess::ProjectFiles, Some(&McpServer { name: "procheck", config }));
+        assert!(args.windows(2).any(|w| w == ["--allowedTools", "Read,Glob,Grep,mcp__procheck"]));
+        assert!(args.windows(2).any(|w| w[0] == "--mcp-config" && w[1].ends_with("mcp.json")));
+        assert!(args.contains(&"--strict-mcp-config".to_owned()));
     }
 
     #[test]

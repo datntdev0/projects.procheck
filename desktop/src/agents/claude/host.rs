@@ -38,7 +38,7 @@ impl ClaudeHost {
             None => cli::require_binary(AgentId::Claude)?,
         };
         let launch = cli::launch(AgentId::Claude, config.home, Some(&config.key.cwd))?;
-        let args = args::hosted(config.key.model.as_deref(), config.session, config.key.access);
+        let args = args::hosted(config.key.model.as_deref(), config.session, config.key.access, config.mcp.as_ref());
         let session = process::spawn_session(&bin, &args, &launch)?;
         let stdin = Arc::new(Mutex::new(session.stdin));
         let alive = Arc::new(AtomicBool::new(true));

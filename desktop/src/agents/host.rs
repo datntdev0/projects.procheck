@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::asks::{AskRequest, Verdict};
+use super::claude::args::McpServer;
 use super::cli::{AgentError, AgentId};
 use super::events::HostEvent;
 use super::usage::ToolAccess;
@@ -30,4 +31,5 @@ pub struct HostConfig<'a> {
     pub bin: Option<&'a Path>,
     pub home: &'a Path,
     pub session: Option<&'a str>,
+    pub mcp: Option<McpServer<'a>>,
 }
