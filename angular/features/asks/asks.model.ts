@@ -28,3 +28,5 @@ export interface AnsweredAsk {
   askId: string;
   answer: AskAnswer;
 }
+
+export type AskKind = { type: 'permission'; tool: string; target: string | null } | { type: 'question'; questions: Question[] };

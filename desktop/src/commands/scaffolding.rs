@@ -103,20 +103,35 @@ pub async fn projects_scaffolding_recheck<R: Runtime>(app: AppHandle<R>, id: Str
 }
 
 #[tauri::command]
-pub async fn projects_scaffolding_build<R: Runtime>(app: AppHandle<R>, id: String) -> CommandResult<String> {
+pub async fn projects_scaffolding_build<R: Runtime>(app: AppHandle<R>, id: String, stage: Stage) -> CommandResult<String> {
+    blocking(move || with_build_context(&app, |ctx| build::start(ctx, &id, stage))).await?
+}
+
+#[tauri::command]
+pub async fn projects_scaffolding_resume<R: Runtime>(app: AppHandle<R>, id: String, stage: Stage) -> CommandResult<String> {
+    blocking(move || with_build_context(&app, |ctx| build::resume(ctx, &id, stage))).await?
+}
+
+#[tauri::command]
+pub async fn projects_scaffolding_finish<R: Runtime>(app: AppHandle<R>, id: String, stage: Stage) -> CommandResult<ScaffoldingView> {
     blocking(move || {
-        let model = app.state::<SettingsStore>().get().agents.claude.model;
-        let factory = ClaudeFactory { bin: None, home: app.state::<AppDirectories>().cli_dir().join(AgentId::Claude.key()) };
-        let ctx = BuildContext {
-            registry: &app.state::<ProjectRegistry>(),
-            orchestrator: &app.state::<Arc<Orchestrator>>(),
-            factory: Arc::new(factory),
-            notify: notifier(&app),
-            model,
-        };
-        Ok(build::start(&ctx, &id)?)
+        build::finish(&app.state::<ProjectRegistry>(), &app.state::<Arc<Orchestrator>>(), &id, stage)?;
+        view(&app, &id)
     })
     .await?
+}
+
+fn with_build_context<R: Runtime, T>(app: &AppHandle<R>, job: impl FnOnce(&BuildContext<'_>) -> Result<T, ScaffoldingError>) -> CommandResult<T> {
+    let model = app.state::<SettingsStore>().get().agents.claude.model;
+    let factory = ClaudeFactory { bin: None, home: app.state::<AppDirectories>().cli_dir().join(AgentId::Claude.key()) };
+    let ctx = BuildContext {
+        registry: &app.state::<ProjectRegistry>(),
+        orchestrator: &app.state::<Arc<Orchestrator>>(),
+        factory: Arc::new(factory),
+        notify: notifier(app),
+        model,
+    };
+    Ok(job(&ctx)?)
 }
 
 fn view<R: Runtime>(app: &AppHandle<R>, id: &str) -> CommandResult<ScaffoldingView> {

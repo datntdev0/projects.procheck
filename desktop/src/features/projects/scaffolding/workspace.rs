@@ -70,20 +70,26 @@ impl Workspace for BuildWorkspace {
         Ok(VerifyOutcome { passed: output.success(), exit_code: output.status.code(), log: log.display().to_string(), tail: tail(&text) })
     }
 
-    fn commit(&self, task: u32) -> Result<String, String> {
-        let message = self.task(task)?.commit;
+    fn commit(&self, task: Option<u32>, message: Option<&str>) -> Result<String, String> {
+        let message = match (message, task) {
+            (Some(message), _) => message.to_owned(),
+            (None, Some(task)) => self.task(task)?.commit,
+            (None, None) => return Err("a commit needs a task or a message".into()),
+        };
         self.git(&["add", "-A"])?;
         if self.git(&["status", "--porcelain"])?.stdout.trim().is_empty() {
-            return Err(format!("task {task} changed no file, so there is nothing to commit"));
+            return Err("nothing changed, so there is nothing to commit".into());
         }
-        let trailer = format!("{TASK_TRAILER}: {task}");
+        let trailer = task.map(|t| format!("{TASK_TRAILER}: {t}")).unwrap_or_else(|| format!("{TASK_TRAILER}: fix"));
         self.git(&["commit", "-q", "-m", &message, "-m", &trailer])?;
         let sha = self.git(&["rev-parse", "--short", "HEAD"])?.stdout.trim().to_owned();
-        let recorded = sha.clone();
-        self.update_task(task, |t| {
-            t.sha = Some(recorded);
-            Ok(())
-        })?;
+        if let Some(task) = task {
+            let recorded = sha.clone();
+            self.update_task(task, |t| {
+                t.sha = Some(recorded);
+                Ok(())
+            })?;
+        }
         Ok(sha)
     }
 

@@ -17,6 +17,10 @@ const PLAN_VI: &str = include_str!("../../../../resources/prompts/scaffolding-pl
 const PLAN_EN: &str = include_str!("../../../../resources/prompts/scaffolding-plan.en.md");
 const BUILD_VI: &str = include_str!("../../../../resources/prompts/scaffolding-build.vi.md");
 const BUILD_EN: &str = include_str!("../../../../resources/prompts/scaffolding-build.en.md");
+const VERIFY_VI: &str = include_str!("../../../../resources/prompts/scaffolding-verify.vi.md");
+const VERIFY_EN: &str = include_str!("../../../../resources/prompts/scaffolding-verify.en.md");
+const RESUME_VI: &str = include_str!("../../../../resources/prompts/scaffolding-resume.vi.md");
+const RESUME_EN: &str = include_str!("../../../../resources/prompts/scaffolding-resume.en.md");
 
 struct Words {
     none: &'static str,
@@ -83,7 +87,8 @@ pub fn kickoff(input: &KickoffInput<'_>) -> String {
     )
 }
 
-pub struct BuildInput<'a> {
+pub struct RunInput<'a> {
+    pub stage: Stage,
     pub language: DocumentLanguage,
     pub project: &'a str,
     pub client: Option<&'a str>,
@@ -92,12 +97,14 @@ pub struct BuildInput<'a> {
     pub target: &'a Target,
 }
 
-pub fn build_kickoff(input: &BuildInput<'_>) -> String {
-    let template = match input.language {
-        DocumentLanguage::Vi => BUILD_VI,
-        DocumentLanguage::En => BUILD_EN,
+pub fn run_kickoff(input: &RunInput<'_>) -> String {
+    let template = match (input.stage, input.language) {
+        (Stage::Verify, DocumentLanguage::Vi) => VERIFY_VI,
+        (Stage::Verify, DocumentLanguage::En) => VERIFY_EN,
+        (_, DocumentLanguage::Vi) => BUILD_VI,
+        (_, DocumentLanguage::En) => BUILD_EN,
     };
-    let customization = input.phase.stages.iter().find(|s| s.id == Stage::Build.key());
+    let customization = input.phase.stages.iter().find(|s| s.id == input.stage.key());
     fill(
         template,
         &[
@@ -106,11 +113,23 @@ pub fn build_kickoff(input: &BuildInput<'_>) -> String {
             ("worktree", &input.target.worktree),
             ("branch", &input.target.branch),
             ("plan", &absolute(input.project_dir, &Stage::Plan.document_path().unwrap_or_default())),
-            ("plan_file", &absolute(input.project_dir, &format!("{}/{PLAN_FILE}", super::SCAFFOLDING_DIR))),
+            ("plan_file", &plan_file(input.project_dir)),
             ("design", &absolute(input.project_dir, &Stage::Design.document_path().unwrap_or_default())),
             ("max_parallel", &MAX_PARALLEL.to_string()),
         ],
     )
+}
+
+pub fn resume(language: DocumentLanguage, project_dir: &Path) -> String {
+    let template = match language {
+        DocumentLanguage::Vi => RESUME_VI,
+        DocumentLanguage::En => RESUME_EN,
+    };
+    fill(template.trim(), &[("plan_file", &plan_file(project_dir))])
+}
+
+fn plan_file(project_dir: &Path) -> String {
+    absolute(project_dir, &format!("{}/{PLAN_FILE}", super::SCAFFOLDING_DIR))
 }
 
 fn absolute(dir: &Path, relative: &str) -> String {
@@ -189,7 +208,8 @@ mod tests {
             worktree: "C:/p/.procheck/worktrees/scaffold".into(),
             dirty: false,
         };
-        let prompt = build_kickoff(&BuildInput {
+        let prompt = run_kickoff(&RunInput {
+            stage: Stage::Build,
             language: DocumentLanguage::En,
             project: "Billing",
             client: None,
@@ -200,5 +220,16 @@ mod tests {
         assert!(prompt.contains("Worktree: C:/p/.procheck/worktrees/scaffold (branch scaffold/initial)"));
         assert!(prompt.contains("plan.json") && prompt.contains("At most 4 run at once"));
         assert!(!prompt.contains("{plan") && !prompt.contains("{max_parallel}") && !prompt.contains("{design}"));
+        let verify = run_kickoff(&RunInput {
+            stage: Stage::Verify,
+            language: DocumentLanguage::Vi,
+            project: "Billing",
+            client: None,
+            phase: &phase,
+            project_dir: Path::new("C:/p"),
+            target: &target,
+        });
+        assert!(verify.contains("## Stage hiện tại: Kiểm chứng") && verify.contains("dod_set"));
+        assert!(resume(DocumentLanguage::En, Path::new("C:/p")).contains("plan.json"));
     }
 }

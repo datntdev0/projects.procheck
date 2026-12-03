@@ -13,6 +13,7 @@ use super::run::{MASTER, Run};
 use super::store::{AgentState, EventKind, RunStatus};
 
 pub const MAX_PARALLEL: usize = 4;
+const TESTER: &str = "tester";
 const WAIT_POLL: Duration = Duration::from_millis(200);
 const DEFAULT_WAIT_MS: u64 = 10 * 60 * 1000;
 const MAX_WAIT_MS: u64 = 30 * 60 * 1000;
@@ -21,7 +22,7 @@ pub fn definitions() -> Value {
     json!([
         tool("agent_spawn", "Start a subagent in the worktree with a brief. It may change files only below the paths it owns, which must not overlap with another running agent. Returns status `paused` when the user paused the run before this task.", json!({
             "name": { "type": "string", "description": "Unique name, e.g. the subtask id `1.2`" },
-            "role": { "type": "string", "description": "builder, fixer or tester" },
+            "role": { "type": "string", "description": "builder, fixer or tester; a tester owns no path and changes no file" },
             "model": { "type": "string" },
             "task": { "type": "integer", "description": "The plan task this agent works on" },
             "owns": { "type": "array", "items": { "type": "string" } },
@@ -44,7 +45,10 @@ pub fn definitions() -> Value {
         tool("agent_interrupt", "Interrupt the agent's current turn; its session stays.", json!({ "name": { "type": "string" } }), &["name"]),
         tool("agent_stop", "End the agent's session.", json!({ "name": { "type": "string" } }), &["name"]),
         tool("run_verify", "Run the approved verify command of a task in the worktree. The output is kept as evidence.", json!({ "task": { "type": "integer" } }), &["task"]),
-        tool("run_commit", "Commit everything in the worktree with the task's commit message. Returns the SHA.", json!({ "task": { "type": "integer" } }), &["task"]),
+        tool("run_commit", "Commit everything in the worktree, with the task's commit message or the given one (for fixes after the tasks). Returns the SHA.", json!({
+            "task": { "type": "integer" },
+            "message": { "type": "string" }
+        }), &[]),
         tool("plan_tick", "Mark a committed task as done in the plan.", json!({ "task": { "type": "integer" } }), &["task"]),
         tool("dod_set", "Record the result of one definition-of-done row (0-based) with its evidence.", json!({
             "row": { "type": "integer" },
@@ -101,6 +105,12 @@ struct Task {
 }
 
 #[derive(Deserialize)]
+struct Commit {
+    task: Option<u32>,
+    message: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct Dod {
     row: usize,
     result: String,
@@ -142,7 +152,7 @@ fn spawn(run: &Arc<Run>, args: Spawn) -> Result<Value, String> {
     if live.len() >= MAX_PARALLEL {
         return Err(format!("{MAX_PARALLEL} agents are already running; wait for one to finish"));
     }
-    if args.owns.iter().all(|o| o.trim().is_empty()) {
+    if args.role != TESTER && args.owns.iter().all(|o| o.trim().is_empty()) {
         return Err("an agent must own at least one path".into());
     }
     if let Some(other) = live.iter().find(|a| owns::overlap(&a.owns, &args.owns).is_some()) {
@@ -151,7 +161,8 @@ fn spawn(run: &Arc<Run>, args: Spawn) -> Result<Value, String> {
     if let Some(task) = args.task {
         run.workspace.start_task(task)?;
     }
-    let spec = AgentSpec { name: args.name, role: args.role, model: args.model, owns: args.owns, task: args.task };
+    let owns = if args.role == TESTER { Vec::new() } else { args.owns };
+    let spec = AgentSpec { name: args.name, role: args.role, model: args.model, owns, task: args.task, session: None };
     let agent = run.spawn(spec, None, &args.brief)?;
     Ok(json!({ "status": "started", "name": agent.name, "state": agent.state() }))
 }
@@ -215,8 +226,11 @@ fn verify(run: &Arc<Run>, args: Task) -> Result<Value, String> {
     serde_json::to_value(outcome).map_err(|e| e.to_string())
 }
 
-fn commit(run: &Arc<Run>, args: Task) -> Result<Value, String> {
-    let sha = run.workspace.commit(args.task)?;
+fn commit(run: &Arc<Run>, args: Commit) -> Result<Value, String> {
+    if args.task.is_none() && args.message.as_deref().is_none_or(|m| m.trim().is_empty()) {
+        return Err("give the task or a commit message".into());
+    }
+    let sha = run.workspace.commit(args.task, args.message.as_deref())?;
     master_event(run, EventKind::Commit { task: args.task, sha: sha.clone() });
     Ok(json!({ "sha": sha }))
 }

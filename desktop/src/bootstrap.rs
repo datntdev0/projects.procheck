@@ -78,6 +78,8 @@ pub fn run() {
             commands::scaffolding::projects_scaffolding_target,
             commands::scaffolding::projects_scaffolding_recheck,
             commands::scaffolding::projects_scaffolding_build,
+            commands::scaffolding::projects_scaffolding_resume,
+            commands::scaffolding::projects_scaffolding_finish,
             commands::orchestrator::orchestrator_run,
             commands::orchestrator::orchestrator_answer,
             commands::orchestrator::orchestrator_prompt,

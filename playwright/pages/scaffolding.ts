@@ -13,6 +13,11 @@ export class ScaffoldingPage {
   readonly review: Locator;
   readonly reviewDoc: Locator;
   readonly approve: Locator;
+  readonly buildReady: Locator;
+  readonly buildStart: Locator;
+  readonly buildStatus: Locator;
+  readonly buildTasks: Locator;
+  readonly buildAgentPanel: Locator;
 
   constructor(private readonly page: Page) {
     this.root = page.getByTestId('scaffolding-page');
@@ -26,6 +31,11 @@ export class ScaffoldingPage {
     this.review = page.getByTestId('sc-review');
     this.reviewDoc = page.getByTestId('sc-review-doc');
     this.approve = page.getByTestId('sc-review-approve');
+    this.buildReady = page.getByTestId('build-ready');
+    this.buildStart = page.getByTestId('build-start');
+    this.buildStatus = page.getByTestId('build-status');
+    this.buildTasks = page.getByTestId('build-task');
+    this.buildAgentPanel = page.getByTestId('build-agent-panel');
   }
 
   async open(): Promise<void> {
@@ -43,6 +53,10 @@ export class ScaffoldingPage {
 
   input(path: string): Locator {
     return this.inputs.locator(`input[data-path="${path}"]`);
+  }
+
+  buildAgent(name: string): Locator {
+    return this.page.locator(`[data-testid="build-agent"][data-name="${name}"]`);
   }
 
   prerequisite(stepId: string): Locator {

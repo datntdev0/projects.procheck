@@ -117,6 +117,24 @@ export interface PlanView {
   issues: PlanIssue[];
 }
 
+/** Mirrors `CommitLine` in desktop/src/features/projects/scaffolding/target.rs. */
+export interface CommitLine {
+  sha: string;
+  subject: string;
+}
+
+/** Mirrors `Handoff` in desktop/src/features/projects/scaffolding/state.rs. */
+export interface Handoff {
+  at: string;
+  repository: string;
+  branch: string;
+  base: string;
+  commits: CommitLine[];
+}
+
+/** The stages whose work is an orchestrator run. */
+export const RUN_STAGES: readonly ScaffoldingStageId[] = ['build', 'verify'];
+
 /** Mirrors `ScaffoldingView` in desktop/src/features/projects/scaffolding.rs. */
 export interface ScaffoldingView {
   access: ScaffoldingAccess;
@@ -128,6 +146,7 @@ export interface ScaffoldingView {
   target: ScaffoldingTarget | null;
   plan: PlanView | null;
   environment: ToolCheck[];
+  handoff: Handoff | null;
 }
 
 /** Mirrors `StageDocument` in desktop/src/features/projects/scaffolding/session.rs. */

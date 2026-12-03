@@ -5,7 +5,6 @@ import type { AnsweredAsk } from '@features/asks/asks.model';
 import { InputCandidate, PlanView, ScaffoldingTarget, ScaffoldingView, StageView, ToolCheck } from '@features/projects/scaffolding.model';
 import { ScaffoldingService } from '@features/projects/scaffolding.service';
 import type { AgentId } from '@features/settings/app-settings.model';
-import { DesktopIpcError } from '@shared/desktop/desktop-ipc-error';
 import { I18nService } from '@shared/i18n/i18n.service';
 import type { TranslationKey } from '@shared/i18n/locales/en';
 import { TranslatePipe } from '@shared/i18n/translate.pipe';
@@ -13,11 +12,10 @@ import { TranslatePipe } from '@shared/i18n/translate.pipe';
 import { AgentSessionComponent } from './agent-session.component';
 import { EnvironmentTableComponent } from './environment-table.component';
 import { PlanViewComponent } from './plan-view.component';
+import { reportStageError } from './stage-errors';
 import { StageInputsComponent } from './stage-inputs.component';
 import { StageReviewComponent } from './stage-review.component';
 import { TargetSetupComponent } from './target-setup.component';
-
-const KNOWN_ERRORS = ['noTarget', 'planInvalid', 'environmentNotReady', 'notRepository', 'repositoryNotFound', 'noCommits', 'gitMissing'];
 
 /**
  * A stage whose agent writes one document (Design, Plan): the user picks the inputs, the agent asks and
@@ -175,9 +173,6 @@ export class DocumentStageComponent {
   }
 
   private report(key: TranslationKey, error: unknown): void {
-    const code = error instanceof DesktopIpcError ? error.code : null;
-    const known = code && KNOWN_ERRORS.includes(code) ? this.i18n.t(`sc.err.code.${code}` as TranslationKey) : null;
-    const reason = known ?? (error instanceof DesktopIpcError ? error.reason : String(error));
-    this.toast.show(this.i18n.t(key, { reason }), { icon: 'circle-alert', tone: 'danger', duration: 6000 });
+    reportStageError(this.toast, this.i18n, key, error);
   }
 }

@@ -37,6 +37,7 @@ pub struct Launch {
     pub notify: Notify,
     pub model: Option<String>,
     pub kickoff: String,
+    pub resume: Option<String>,
 }
 
 #[derive(Default)]
@@ -63,22 +64,16 @@ impl Orchestrator {
         if self.active_in(&worktree).is_some() {
             return Err("a run is already building in this worktree".into());
         }
+        let (record, session) = match &launch.resume {
+            Some(id) => resumed(&launch.runs_dir, id)?,
+            None => (fresh(&launch.stage, &worktree), None),
+        };
         let addr = self.bridge().map_err(|e| format!("could not open the orchestrator bridge: {e}"))?;
-        let id = run_id();
+        let id = record.id.clone();
         let token = uuid::Uuid::new_v4().simple().to_string();
         let store = RunStore::new(&launch.runs_dir, &id);
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         json_file::write(&store.mcp_file(), &mcp::config(&exe, &id, &addr.to_string(), &token)).map_err(|e| e.to_string())?;
-        let record = RunRecord {
-            id: id.clone(),
-            stage: launch.stage,
-            worktree: worktree.display().to_string(),
-            status: RunStatus::Running,
-            pause_after_task: false,
-            agents: Vec::new(),
-            started_at: now(),
-            ended_at: None,
-        };
         let parts = RunParts {
             id: id.clone(),
             token,
@@ -92,13 +87,19 @@ impl Orchestrator {
         let run = Arc::new(Run::new(parts));
         lock(&self.runs).insert(id, Arc::clone(&run));
         run.save();
-        let master = AgentSpec { name: MASTER.into(), role: MASTER_ROLE.into(), model: launch.model, owns: Vec::new(), task: None };
+        let master = AgentSpec { name: MASTER.into(), role: MASTER_ROLE.into(), model: launch.model, owns: Vec::new(), task: None, session };
         let mcp_file = run.store.mcp_file();
         if let Err(e) = run.spawn(master, Some(mcp_file), &launch.kickoff) {
             run.end(RunStatus::Stopped);
             return Err(e);
         }
         Ok(run)
+    }
+
+    pub fn finish(&self, run_id: &str) {
+        if let Some(run) = self.get(run_id).filter(|r| matches!(r.status(), RunStatus::Running | RunStatus::Paused)) {
+            run.end(RunStatus::Done);
+        }
     }
 
     pub fn answer(&self, run_id: &str, agent: &str, ask_id: &str, answer: AskAnswer) -> Result<bool, String> {
@@ -156,6 +157,31 @@ impl Orchestrator {
         *bridge = Some(addr);
         Ok(addr)
     }
+}
+
+fn fresh(stage: &str, worktree: &std::path::Path) -> RunRecord {
+    RunRecord {
+        id: run_id(),
+        stage: stage.to_owned(),
+        worktree: worktree.display().to_string(),
+        status: RunStatus::Running,
+        pause_after_task: false,
+        agents: Vec::new(),
+        started_at: now(),
+        ended_at: None,
+    }
+}
+
+fn resumed(runs_dir: &std::path::Path, id: &str) -> Result<(RunRecord, Option<String>), String> {
+    let mut record = RunStore::new(runs_dir, id).read().map_err(|e| e.to_string())?.ok_or_else(|| format!("no run {id} to resume"))?;
+    if record.status == RunStatus::Done {
+        return Err("the run is already done".into());
+    }
+    let session = record.agents.iter().find(|a| a.name == MASTER).and_then(|a| a.session_id.clone());
+    record.status = RunStatus::Running;
+    record.pause_after_task = false;
+    record.ended_at = None;
+    Ok((record, session))
 }
 
 fn run_id() -> String {

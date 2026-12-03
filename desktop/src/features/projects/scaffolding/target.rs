@@ -20,6 +20,13 @@ const WORKTREE: &str = "scaffold";
 const NEW_REPOSITORY_DIR: &str = "repository";
 const GIT_TIMEOUT: Duration = Duration::from_secs(60);
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitLine {
+    pub sha: String,
+    pub subject: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TargetKind {
@@ -118,6 +125,20 @@ pub fn worktree_ready(target: &Target) -> bool {
     let listed = run(Path::new(&target.path), &["worktree", "list", "--porcelain"]).map(|o| o.stdout).unwrap_or_default();
     let wanted = comparable(Path::new(&target.worktree));
     Path::new(&target.worktree).is_dir() && listed.lines().filter_map(|l| l.strip_prefix("worktree ")).any(|p| comparable(Path::new(p)) == wanted)
+}
+
+pub fn commits(target: &Target) -> Result<Vec<CommitLine>, TargetError> {
+    let range = format!("{}..{}", target.base, target.branch);
+    let log = run(Path::new(&target.path), &["log", "--reverse", "--format=%h%x09%s", &range])?.stdout;
+    Ok(log.lines().filter_map(|l| l.split_once('\t')).map(|(sha, subject)| CommitLine { sha: sha.to_owned(), subject: subject.to_owned() }).collect())
+}
+
+pub fn remove_worktree(target: &Target) -> Result<(), TargetError> {
+    if worktree_ready(target) {
+        run(Path::new(&target.path), &["worktree", "remove", "--force", &target.worktree])?;
+    }
+    let _ = run(Path::new(&target.path), &["worktree", "prune"]);
+    Ok(())
 }
 
 fn prepare(dirs: &ProjectDirectories, root: &Path, kind: TargetKind, base: String, dirty: bool) -> Result<Target, TargetError> {

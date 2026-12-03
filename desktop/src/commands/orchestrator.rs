@@ -9,8 +9,8 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 use super::{CommandError, CommandResult, blocking};
 use crate::agents::asks::AskAnswer;
 use crate::features::orchestrator::Orchestrator;
-use crate::features::orchestrator::run::{Notify, RunNotice};
-use crate::features::orchestrator::store::{RunEvent, RunRecord, RunStore};
+use crate::features::orchestrator::run::{AgentAsk, Notify, RunNotice};
+use crate::features::orchestrator::store::{RunEvent, RunRecord, RunStatus, RunStore};
 use crate::features::projects::artifacts;
 use crate::features::projects::registry::ProjectRegistry;
 
@@ -22,6 +22,7 @@ const ORCHESTRATOR_ERROR: &str = "orchestrator";
 pub struct RunSnapshot {
     record: RunRecord,
     events: Vec<RunEvent>,
+    asks: Vec<AgentAsk>,
     live: bool,
 }
 
@@ -30,14 +31,17 @@ pub async fn orchestrator_run<R: Runtime>(app: AppHandle<R>, id: String, run: St
     blocking(move || {
         if let Some(open) = app.state::<Arc<Orchestrator>>().get(&run) {
             let events = open.store.events().map_err(failed)?;
-            return Ok(Some(RunSnapshot { record: open.record(), events, live: true }));
+            return Ok(Some(RunSnapshot { record: open.record(), events, asks: open.pending_asks(), live: true }));
         }
         let loaded = artifacts::load(&app.state::<ProjectRegistry>(), &id)?;
         let store = RunStore::new(&loaded.dirs.scaffolding_runs_dir(), &run);
-        let Some(record) = store.read().map_err(failed)? else {
+        let Some(mut record) = store.read().map_err(failed)? else {
             return Ok(None);
         };
-        Ok(Some(RunSnapshot { record, events: store.events().map_err(failed)?, live: false }))
+        if matches!(record.status, RunStatus::Running | RunStatus::Paused) {
+            record.status = RunStatus::Interrupted;
+        }
+        Ok(Some(RunSnapshot { record, events: store.events().map_err(failed)?, asks: Vec::new(), live: false }))
     })
     .await?
 }

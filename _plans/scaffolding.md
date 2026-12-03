@@ -181,7 +181,7 @@ Theo `agent-orchestrator.md` mục 3. Bước 1 của plan đó (ClaudeHost + As
 - 3.7: `orchestrator/tests.rs` dùng fake host (phát `can_use_tool` và kết thúc lượt theo script trong brief) và gọi tool qua đúng đường MCP → bridge TCP → tool: master spawn 2 subagent, policy cho/không cho, `agent_wait`, verify, commit, tick; câu hỏi chờ người dùng; pause; token giả bị từ chối.
 - Thêm (đáng ra thuộc 4.1): `projects_scaffolding_build` khởi động run với prompt master `resources/prompts/scaffolding-build.{vi,en}.md`, và các command `orchestrator_{run,answer,prompt,interrupt,pause,stop}`. Khi app thoát, run đang chạy thành `interrupted`.
 
-### M4: Stage Build (cần M2 + M3)
+### M4: Stage Build ✅
 
 | # | Việc | Ghi chú |
 |---|---|---|
@@ -195,7 +195,16 @@ Làm trước một lát mỏng: plan 1 task, 1 subagent. Chạy ổn rồi mớ
 
 **Xong khi:** plan mẫu nhiều task chạy hết, mỗi task một commit, và người dùng xử lý được một yêu cầu xin quyền giữa chừng.
 
-### M5: Verify, resume và bàn giao
+**Đã làm (2026-12-03):**
+- 4.1: nút **Start build** gọi `projects_scaffolding_build`. Master chạy với prompt `scaffolding-build.{vi,en}.md` (worktree, đường dẫn tuyệt đối của plan, `plan.json` và thiết kế). Agent của run được đọc thêm `artifacts/scaffolding/` vì cwd của chúng là worktree.
+- 4.2: `pages/scaffolding/build-stage.component.ts`: danh sách task (trạng thái, SHA) bên trái, lưới agent bên phải; chọn một agent để xem log của nó (`run-agent.component.ts`). Log là dòng sự kiện có cấu trúc (spawn, prompt, tool, quyết định policy kèm lý do, câu trả lời, verify, commit), không dùng lại `pc-agent-session` vì run không có transcript chat. Lựa chọn agent được giữ khi run cập nhật.
+- 4.3: badge "Cần bạn" trên agent và số yêu cầu đang chờ trên đầu run; yêu cầu xin quyền và câu hỏi dùng lại `pc-permission-card` / `pc-question-card`. Chưa có thông báo hệ thống (notification của OS).
+- 4.4: nhắn cho agent hoặc master, Interrupt, Pause sau task / Tiếp tục, Stop. Chưa có Restart một subagent: dừng nó rồi nhắn master.
+- 4.5: log của từng agent chứa brief (prompt đầu tiên) và câu trả lời cuối; chưa có file `briefs/` và `reports/` riêng.
+- Sự kiện của run đến UI qua `orchestrator:notice` (`BuildService`), snapshot đọc bằng `orchestrator_run`. Run trên đĩa đang `running` mà không còn trong bộ nhớ được hiện là **Interrupted**.
+- E2E: run được seed trên đĩa (không có fake CLI): trạng thái, task, lưới agent, log và lý do policy.
+
+### M5: Verify, resume và bàn giao ✅
 
 | # | Việc | Ghi chú |
 |---|---|---|
@@ -205,6 +214,14 @@ Làm trước một lát mỏng: plan 1 task, 1 subagent. Chạy ổn rồi mớ
 | 5.4 | Bàn giao: tóm tắt commit, gợi ý merge `scaffold/initial` (người dùng tự bấm, hoặc tự merge bên ngoài), dọn worktree, plan chuyển sang `Done`, mở khoá SDLC | |
 
 **Xong khi:** mọi dòng DoD Pass, phase chuyển sang `done`, và resume chạy được sau khi khởi động lại app.
+
+**Đã làm (2026-12-03):**
+- 5.1: Verify dùng chung màn hình run với Build; bên trái là bảng DoD (kết quả, bằng chứng), cập nhật khi master gọi `dod_set`.
+- 5.2: prompt `scaffolding-verify.{vi,en}.md`: master khởi động một `tester` (role `tester` không sở hữu đường dẫn nào, nên không sửa được file), ghi từng dòng bằng `dod_set`, cho `fixer` sửa dòng fail rồi `run_commit` với message riêng (`run_commit` nhận `task` hoặc `message`), tester kiểm tra lại.
+- 5.3: **Resume** (`projects_scaffolding_resume`) mở lại cùng run id: token và `mcp.json` mới, master chạy với `--resume <session>` và prompt `scaffolding-resume.{vi,en}.md`; agent cũ được giữ trong lịch sử với trạng thái `exited`/`done`. Có test tích hợp với fake host.
+- 5.4: **Continue to Verify** khi mọi task `done`, **Finish scaffolding** khi mọi dòng DoD `pass` (`projects_scaffolding_finish`): kết thúc run, commit `artifacts/scaffolding` vào lịch sử project, stage chuyển tiếp. Finish Verify ghi `handoff` (repo, nhánh, base, danh sách commit `base..scaffold/initial`), xoá worktree (nhánh giữ lại) và stage thành `done`. Màn hình bàn giao gợi ý merge; Procheck không merge.
+- Chưa làm: chuyển `phase` của project sang `sdlc` (phần SDLC chưa có, và Scaffolding sẽ thành `skipped` nếu chuyển). Việc này để cho feature SDLC.
+- E2E: Verify → Finish với repo git thật: bàn giao hiện commit, worktree bị xoá, nhánh còn, state `done`.
 
 ### Để sau
 

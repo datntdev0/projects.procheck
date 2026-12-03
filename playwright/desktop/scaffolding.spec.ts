@@ -236,3 +236,154 @@ test('the Plan stage builds in a new repository worktree and blocks a plan whose
     await expect(scaffolding.stage('plan')).toHaveClass(/is-current/);
   });
 });
+
+const BUILD_PLAN = {
+  environment: [],
+  tasks: [
+    { id: 1, commit: 'chore(repo): lay out the repo', summary: 'Lay out the repo', verify: 'git status', state: 'done', sha: 'abc1234', subtasks: [{ id: '1.1', summary: 'Web', owns: ['apps/web/'] }] },
+    { id: 2, commit: 'feat(api): add the api', summary: 'Add the API', verify: 'git status', state: 'running', sha: null, subtasks: [{ id: '2.1', summary: 'API', owns: ['apps/api/'] }] },
+  ],
+  dod: [{ criterion: 'The repo builds', how: 'git status' }],
+  outOfScope: [],
+};
+
+function runAgent(name: string, role: string, owns: string[], state: string): Record<string, unknown> {
+  return { name, role, model: null, owns, task: null, state, sessionId: null };
+}
+
+function runEvent(agent: string, kind: Record<string, unknown>): string {
+  return JSON.stringify({ at: AT, agent, ...kind });
+}
+
+test('the Build stage shows the run of the approved plan: its tasks, its agents and what each did', async ({ app, ui, sandbox }) => {
+  const dir = seedProject(sandbox, { manifest: { phase: 'release', documentLanguage: 'en' }, settings: SCOPE_SETTINGS });
+  const approved = { at: AT, commit: null };
+  const stages = { design: { session: 'c1', inputs: [], rounds: 1, approved }, plan: { session: 'c2', inputs: [], rounds: 1, approved } };
+  writeFiles(dir, {
+    '.procheck/scaffolding.json': JSON.stringify({ stage: 'build', stages }),
+    'artifacts/scaffolding/plan.json': JSON.stringify(BUILD_PLAN),
+  });
+  await app.restart();
+  const { overview, scaffolding } = ui;
+  await overview.open(PROJECT_ID);
+  await scaffolding.open();
+
+  await test.step('before the run, the stage offers to start the build', async () => {
+    await expect(scaffolding.panel('build')).toBeVisible();
+    await expect(scaffolding.buildReady).toContainText('2 task(s)');
+    await expect(scaffolding.buildStart).toBeEnabled();
+  });
+
+  await test.step('a run left running when the app closed is shown as interrupted', async () => {
+    const run = {
+      id: 'run-1',
+      stage: 'build',
+      worktree: path.join(dir, '.procheck', 'worktrees', 'scaffold'),
+      status: 'running',
+      pauseAfterTask: false,
+      agents: [runAgent('master', 'master', [], 'working'), runAgent('1.1', 'builder', ['apps/web/'], 'done'), runAgent('2.1', 'builder', ['apps/api/'], 'exited')],
+      startedAt: AT,
+      endedAt: null,
+    };
+    const events = [
+      runEvent('1.1', { type: 'spawned', role: 'builder', owns: ['apps/web/'] }),
+      runEvent('1.1', { type: 'ask', askId: null, tool: 'Write', allowed: true, by: 'policy', reason: 'Edits below the paths the agent owns are allowed' }),
+      runEvent('1.1', { type: 'ask', askId: null, tool: 'Bash', allowed: false, by: 'policy', reason: 'Procheck commits each task for you.' }),
+      runEvent('1.1', { type: 'turnEnded', text: 'The web app is laid out.', error: null }),
+      runEvent('master', { type: 'verify', task: 1, passed: true, log: 'verify/task-1-1.log' }),
+      runEvent('master', { type: 'commit', task: 1, sha: 'abc1234' }),
+    ];
+    writeFiles(dir, {
+      '.procheck/scaffolding.json': JSON.stringify({ stage: 'build', stages: { ...stages, build: { session: 'run-1', inputs: [], rounds: 0 } } }),
+      '.procheck/runs/scaffolding/run-1/run.json': JSON.stringify(run),
+      '.procheck/runs/scaffolding/run-1/events.jsonl': events.join('\n'),
+    });
+    await app.page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(scaffolding.buildStatus).toHaveText('Interrupted');
+    await expect(app.page.getByTestId('build-pause')).toHaveCount(0);
+    await expect(app.page.getByTestId('build-resume')).toBeVisible();
+    await expect(app.page.getByTestId('build-finish')).toHaveCount(0);
+  });
+
+  await test.step('tasks carry their state and commit', async () => {
+    await expect(scaffolding.buildTasks).toHaveCount(2);
+    await expect(scaffolding.buildTasks.first()).toContainText('Done');
+    await expect(scaffolding.buildTasks.first().getByTestId('build-task-sha')).toHaveText('abc1234');
+    await expect(scaffolding.buildTasks.nth(1)).toContainText('Running');
+  });
+
+  await test.step('each agent shows its log, with the policy decisions and their reasons', async () => {
+    await expect(app.page.getByTestId('build-agent')).toHaveCount(3);
+    await scaffolding.buildAgent('1.1').click();
+    await expect(scaffolding.buildAgentPanel).toContainText('Started as builder · apps/web/');
+    await expect(scaffolding.buildAgentPanel).toContainText('Write allowed by policy');
+    await expect(scaffolding.buildAgentPanel).toContainText('Bash denied by policy');
+    await expect(scaffolding.buildAgentPanel).toContainText('Procheck commits each task for you.');
+    await expect(scaffolding.buildAgentPanel).toContainText('The web app is laid out.');
+    await expect(app.page.getByTestId('build-agent-input')).toHaveCount(0);
+    await scaffolding.buildAgent('master').click();
+    await expect(scaffolding.buildAgentPanel).toContainText('Task 1 verified');
+    await expect(scaffolding.buildAgentPanel).toContainText('Task 1 committed as abc1234');
+  });
+});
+
+function git(cwd: string, ...args: string[]): string {
+  const identity = ['-c', 'user.name=e2e', '-c', 'user.email=e2e@local'];
+  return execFileSync('git', [...identity, ...args], { cwd, encoding: 'utf8', env: { ...process.env, PATH: gitPath() } });
+}
+
+test('finishing the Verify stage hands the scaffold branch over and removes the worktree', async ({ app, ui, sandbox }) => {
+  const dir = seedProject(sandbox, { manifest: { phase: 'release', documentLanguage: 'en' }, settings: SCOPE_SETTINGS });
+  const repository = path.join(dir, 'repository');
+  const worktree = path.join(dir, '.procheck', 'worktrees', 'scaffold');
+  writeFiles(dir, { 'repository/README.md': '# App' });
+  git(repository, 'init', '--quiet', '-b', 'main');
+  git(repository, 'add', '-A');
+  git(repository, 'commit', '--quiet', '-m', 'chore: initial commit');
+  git(repository, 'worktree', 'add', '--quiet', '-B', 'scaffold/initial', worktree, 'main');
+  writeFiles(dir, { '.procheck/worktrees/scaffold/docs/guide.md': '# Guide' });
+  git(worktree, 'add', '-A');
+  git(worktree, 'commit', '--quiet', '-m', 'docs: add the guide');
+
+  const approved = { at: AT, commit: null };
+  const plan = { ...BUILD_PLAN, tasks: BUILD_PLAN.tasks.map((t) => ({ ...t, state: 'done', sha: 'abc1234' })), dod: [{ criterion: 'The repo has docs', how: 'ls docs', result: 'pass', evidence: 'guide.md' }] };
+  const run = { id: 'run-v', stage: 'verify', worktree, status: 'done', pauseAfterTask: false, agents: [runAgent('master', 'master', [], 'done')], startedAt: AT, endedAt: AT };
+  writeFiles(dir, {
+    '.procheck/scaffolding.json': JSON.stringify({
+      stage: 'verify',
+      target: { path: repository, kind: 'new', base: 'main', branch: 'scaffold/initial', worktree, dirty: false },
+      stages: {
+        design: { session: 'c1', inputs: [], rounds: 1, approved },
+        plan: { session: 'c2', inputs: [], rounds: 1, approved },
+        build: { session: 'run-b', inputs: [], rounds: 0, approved },
+        verify: { session: 'run-v', inputs: [], rounds: 0 },
+      },
+    }),
+    'artifacts/scaffolding/plan.json': JSON.stringify(plan),
+    '.procheck/runs/scaffolding/run-v/run.json': JSON.stringify(run),
+  });
+  await app.restart();
+  const { overview, scaffolding } = ui;
+  await overview.open(PROJECT_ID);
+  await scaffolding.open();
+
+  await expect(scaffolding.panel('verify')).toBeVisible();
+  await expect(scaffolding.buildStatus).toHaveText('Done');
+  await expect(app.page.getByTestId('verify-row')).toHaveCount(1);
+  await expect(app.page.getByTestId('verify-row-result')).toHaveText('Pass');
+  await expect(app.page.getByTestId('verify-row-evidence')).toHaveText('guide.md');
+
+  await app.page.getByTestId('build-finish').click();
+  const handoff = app.page.getByTestId('scaffolding-handoff');
+  await expect(handoff).toBeVisible();
+  await expect(app.page.getByTestId('scaffolding-handoff-merge')).toContainText('scaffold/initial');
+  await expect(app.page.getByTestId('scaffolding-handoff-commit')).toHaveText(/docs: add the guide/);
+  await expect(app.page.getByTestId('build-finish')).toHaveCount(0);
+  await expect(scaffolding.stage('verify')).toHaveClass(/is-done/);
+
+  expect(existsSync(worktree)).toBe(false);
+  expect(git(repository, 'branch', '--list', 'scaffold/initial')).toContain('scaffold/initial');
+  const state = readJson<{ stage: string; handoff: { commits: { subject: string }[] } | null }>(path.join(dir, '.procheck', 'scaffolding.json'));
+  expect(state.stage).toBe('done');
+  expect(state.handoff?.commits.map((c) => c.subject)).toEqual(['docs: add the guide']);
+});

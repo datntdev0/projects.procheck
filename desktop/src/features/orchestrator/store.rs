@@ -82,7 +82,7 @@ pub enum EventKind {
     Ask { ask_id: Option<String>, tool: String, allowed: bool, by: String, reason: Option<String> },
     TurnEnded { text: String, error: Option<String> },
     Verify { task: u32, passed: bool, log: String },
-    Commit { task: u32, sha: String },
+    Commit { task: Option<u32>, sha: String },
     Tick { task: u32 },
     Dod { row: usize, result: String },
     Run { status: RunStatus },

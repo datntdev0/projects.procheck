@@ -1,0 +1,1 @@
+Procheck đã khởi động lại trong lúc bạn đang làm. Các subagent trước đó không còn: hãy khởi động subagent mới cho phần việc chưa xong. Đọc lại {plan_file} để biết task nào đã xong và dòng nào của definition of done đã pass, rồi làm tiếp từ chỗ run đã dừng.

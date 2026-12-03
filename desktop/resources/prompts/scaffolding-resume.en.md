@@ -1,0 +1,1 @@
+Procheck restarted while you were working. The subagents of before are gone: start new ones for the work that is not finished. Read {plan_file} again to see which tasks are done and which rows of the definition of done pass, then continue where the run stopped.

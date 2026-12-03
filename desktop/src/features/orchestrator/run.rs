@@ -12,7 +12,7 @@ use crate::agents::host::AgentHost;
 use crate::agents::usage::now;
 
 use super::agent::{self, AgentSpec, RunAgent};
-use super::store::{AgentState, EventKind, RunEvent, RunRecord, RunStatus, RunStore};
+use super::store::{AgentRecord, AgentState, EventKind, RunEvent, RunRecord, RunStatus, RunStore};
 
 pub const MASTER: &str = "master";
 
@@ -20,7 +20,7 @@ pub trait Workspace: Send + Sync {
     fn worktree(&self) -> PathBuf;
     fn readable(&self) -> Vec<PathBuf>;
     fn verify(&self, task: u32, log_dir: &Path) -> Result<VerifyOutcome, String>;
-    fn commit(&self, task: u32) -> Result<String, String>;
+    fn commit(&self, task: Option<u32>, message: Option<&str>) -> Result<String, String>;
     fn tick(&self, task: u32) -> Result<(), String>;
     fn dod_set(&self, row: usize, passed: bool, evidence: &str) -> Result<(), String>;
     fn task_started(&self, task: u32) -> Result<bool, String>;
@@ -54,6 +54,13 @@ pub enum RunNotice {
     Ask { run: String, agent: String, ask: PendingAsk },
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentAsk {
+    pub agent: String,
+    pub ask: PendingAsk,
+}
+
 pub type Notify = Arc<dyn Fn(RunNotice) + Send + Sync>;
 
 pub struct Run {
@@ -67,6 +74,7 @@ pub struct Run {
     factory: Arc<dyn HostFactory>,
     notify: Notify,
     agents: Mutex<Vec<Arc<RunAgent>>>,
+    history: Vec<AgentRecord>,
     record: Mutex<RunRecord>,
 }
 
@@ -94,6 +102,7 @@ impl Run {
             factory: parts.factory,
             notify: parts.notify,
             agents: Mutex::new(Vec::new()),
+            history: parts.record.agents.iter().cloned().map(ended).collect(),
             record: Mutex::new(parts.record),
         }
     }
@@ -112,7 +121,10 @@ impl Run {
 
     pub fn record(&self) -> RunRecord {
         let mut record = lock(&self.record).clone();
-        record.agents = self.agents().iter().map(|a| a.record()).collect();
+        let live: Vec<AgentRecord> = self.agents().iter().map(|a| a.record()).collect();
+        let mut agents: Vec<AgentRecord> = self.history.iter().filter(|h| !live.iter().any(|a| a.name == h.name)).cloned().collect();
+        agents.extend(live);
+        record.agents = agents;
         record
     }
 
@@ -147,7 +159,7 @@ impl Run {
         }
         let host = self
             .factory
-            .start(&HostSpec { model: spec.model.clone(), cwd: self.worktree.clone(), session: None, mcp_config })
+            .start(&HostSpec { model: spec.model.clone(), cwd: self.worktree.clone(), session: spec.session.clone(), mcp_config })
             .map_err(|e| e.to_string())?;
         let agent = Arc::new(RunAgent::new(spec, host));
         lock(&self.agents).push(Arc::clone(&agent));
@@ -192,9 +204,20 @@ impl Run {
         }
     }
 
+    pub fn pending_asks(&self) -> Vec<AgentAsk> {
+        self.agents().iter().filter_map(|a| a.pending_ask().map(|ask| AgentAsk { agent: a.name.clone(), ask })).collect()
+    }
+
     pub fn states(&self, names: &[String]) -> Vec<(String, Option<AgentState>)> {
         names.iter().map(|n| (n.clone(), self.agent(n).map(|a| a.state()))).collect()
     }
+}
+
+fn ended(mut agent: AgentRecord) -> AgentRecord {
+    if agent.state.is_live() {
+        agent.state = AgentState::Exited;
+    }
+    agent
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

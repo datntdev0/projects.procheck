@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::Stage;
 use super::environment::ToolCheck;
-use super::target::Target;
+use super::target::{CommitLine, Target};
 use crate::features::projects::layout::ProjectDirectories;
 use crate::infra::storage::{StorageResult, json_file};
 
@@ -17,6 +17,17 @@ pub struct State {
     pub stages: BTreeMap<Stage, StageRecord>,
     pub target: Option<Target>,
     pub environment: Vec<ToolCheck>,
+    pub handoff: Option<Handoff>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Handoff {
+    pub at: String,
+    pub repository: String,
+    pub branch: String,
+    pub base: String,
+    pub commits: Vec<CommitLine>,
 }
 
 impl State {

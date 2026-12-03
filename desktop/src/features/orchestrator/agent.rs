@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use crate::agents::asks::{AskKind, AskRequest, AskScope, Verdict};
+use crate::agents::asks::{AskKind, AskRequest, AskScope, PendingAsk, Verdict};
 use crate::agents::events::{HostEvent, Signal};
 use crate::agents::host::AgentHost;
 use crate::agents::usage::now;
@@ -27,6 +27,7 @@ pub struct RunAgent {
     session_id: Mutex<Option<String>>,
     events: Mutex<Vec<RunEvent>>,
     last_text: Mutex<String>,
+    pending: Mutex<Option<PendingAsk>>,
     finished: AtomicBool,
 }
 
@@ -36,6 +37,7 @@ pub struct AgentSpec {
     pub model: Option<String>,
     pub owns: Vec<String>,
     pub task: Option<u32>,
+    pub session: Option<String>,
 }
 
 impl RunAgent {
@@ -48,9 +50,10 @@ impl RunAgent {
             task: spec.task,
             host,
             state: Mutex::new(AgentState::Starting),
-            session_id: Mutex::new(None),
+            session_id: Mutex::new(spec.session),
             events: Mutex::new(Vec::new()),
             last_text: Mutex::new(String::new()),
+            pending: Mutex::new(None),
             finished: AtomicBool::new(false),
         }
     }
@@ -61,6 +64,10 @@ impl RunAgent {
 
     pub fn last_text(&self) -> String {
         lock(&self.last_text).clone()
+    }
+
+    pub fn pending_ask(&self) -> Option<PendingAsk> {
+        lock(&self.pending).clone()
     }
 
     pub fn events_since(&self, since: usize) -> Vec<RunEvent> {
@@ -119,6 +126,11 @@ impl RunAgent {
         lock(&self.events).push(event);
     }
 
+    fn open_ask(&self, run: &Run, ask: &PendingAsk) {
+        *lock(&self.pending) = Some(ask.clone());
+        run.notify_ask(self, ask);
+    }
+
     fn on_event(&self, run: &Run, event: HostEvent) -> bool {
         match event {
             HostEvent::Ready => {}
@@ -165,7 +177,8 @@ impl RunAgent {
                 self.set_state(run, AgentState::Asking);
                 let owner = run.owner(&self.name);
                 let scope = AskScope { owner: &owner, policy: None, audit_file: Some(run.store.asks_file()) };
-                let resolution = run.broker.resolve(&scope, request, &mut |pending| run.notify_ask(self, pending));
+                let resolution = run.broker.resolve(&scope, request, &mut |pending| self.open_ask(run, pending));
+                *lock(&self.pending) = None;
                 if self.state() == AgentState::Asking {
                     self.set_state(run, AgentState::Working);
                 }

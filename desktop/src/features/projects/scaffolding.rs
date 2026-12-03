@@ -29,7 +29,7 @@ use crate::infra::storage::StorageError;
 use environment::ToolCheck;
 use inputs::InputCandidate;
 use plan::{Plan, PlanIssue};
-use state::{Approval, StageRecord};
+use state::{Approval, Handoff, StageRecord};
 use target::{Target, TargetError};
 
 /// Where the documents of the Scaffolding phase live, relative to the project directory.
@@ -137,6 +137,7 @@ pub struct ScaffoldingView {
     pub target: Option<Target>,
     pub plan: Option<PlanView>,
     pub environment: Vec<ToolCheck>,
+    pub handoff: Option<Handoff>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -169,6 +170,7 @@ pub enum ScaffoldingError {
     /// A tool the plan needs is missing or too old.
     EnvironmentNotReady,
     Build(String),
+    Unfinished,
 }
 
 impl ScaffoldingError {
@@ -188,6 +190,7 @@ impl ScaffoldingError {
             Self::PlanInvalid => "planInvalid",
             Self::EnvironmentNotReady => "environmentNotReady",
             Self::Build(_) => "build",
+            Self::Unfinished => "unfinished",
         }
     }
 }
@@ -209,6 +212,7 @@ impl std::fmt::Display for ScaffoldingError {
             Self::PlanInvalid => write!(f, "the plan is missing or has issues"),
             Self::EnvironmentNotReady => write!(f, "a tool the plan needs is missing or too old"),
             Self::Build(e) => write!(f, "the build could not start: {e}"),
+            Self::Unfinished => write!(f, "the stage has tasks or checks that are not done yet"),
         }
     }
 }
@@ -272,6 +276,7 @@ pub fn view(registry: &ProjectRegistry, id: &str, running: &[String]) -> Result<
             target: None,
             plan: None,
             environment: Vec::new(),
+            handoff: None,
         });
     }
     let language = loaded.manifest.document_language.ok_or(CustomizationError::NotSupported)?;
@@ -289,6 +294,7 @@ pub fn view(registry: &ProjectRegistry, id: &str, running: &[String]) -> Result<
         plan: read_plan(&loaded)?.map(|plan| PlanView { issues: plan::validate(&plan), plan }),
         target: state.target,
         environment: state.environment,
+        handoff: state.handoff,
     })
 }
 
@@ -304,8 +310,10 @@ pub fn require_open(loaded: &Loaded) -> Result<(), ScaffoldingError> {
 
 fn stage_view(loaded: &Loaded, stage: Stage, record: &StageRecord, running: &[String]) -> StageView {
     let document = stage.document_path().filter(|path| loaded.dirs.root.join(path).is_file());
+    let needs_document = stage.document().is_some();
     let status = match (&record.session, &document, &record.approved) {
         (None, _, _) => StageStatus::Setup,
+        (Some(_), _, Some(_)) if !needs_document => StageStatus::Approved,
         (Some(_), None, _) => StageStatus::Working,
         (Some(_), Some(_), None) => StageStatus::Review,
         (Some(_), Some(_), Some(_)) => StageStatus::Approved,

@@ -16,6 +16,7 @@ use crate::agents::events::{HostEvent, TurnOutcome};
 use crate::agents::host::AgentHost;
 
 const WORKTREE: &str = "C:/p/.procheck/worktrees/scaffold";
+const MASTER_SESSION: &str = "ses-master";
 
 struct FakeHost {
     sender: Sender<HostEvent>,
@@ -44,6 +45,8 @@ impl FakeHost {
 impl AgentHost for FakeHost {
     fn prompt(&self, text: &str) -> Result<(), AgentError> {
         let Ok(script) = serde_json::from_str::<Value>(text) else {
+            let outcome = TurnOutcome { session_id: Some(MASTER_SESSION.into()), text: format!("read {text}"), ..Default::default() };
+            self.sender.send(HostEvent::TurnEnded(outcome)).unwrap();
             return Ok(());
         };
         if let Some(path) = script.get("write").and_then(Value::as_str) {
@@ -89,6 +92,7 @@ impl AgentHost for FakeHost {
 struct FakeFactory {
     hosts: Mutex<Vec<Arc<FakeHost>>>,
     mcp: Mutex<Vec<Option<PathBuf>>>,
+    sessions: Mutex<Vec<Option<String>>>,
 }
 
 impl FakeFactory {
@@ -102,6 +106,7 @@ impl HostFactory for FakeFactory {
         let host = Arc::new(FakeHost::new());
         self.hosts.lock().unwrap().push(Arc::clone(&host));
         self.mcp.lock().unwrap().push(spec.mcp_config.clone());
+        self.sessions.lock().unwrap().push(spec.session.clone());
         Ok(host)
     }
 }
@@ -135,8 +140,8 @@ impl Workspace for FakeWorkspace {
         Ok(VerifyOutcome { passed: true, exit_code: Some(0), log: "verify/task-1.log".into(), tail: "ok".into() })
     }
 
-    fn commit(&self, task: u32) -> Result<String, String> {
-        self.record(format!("commit {task}"));
+    fn commit(&self, task: Option<u32>, message: Option<&str>) -> Result<String, String> {
+        self.record(format!("commit {}", task.map_or_else(|| message.unwrap_or_default().to_owned(), |t| t.to_string())));
         Ok("abc1234".into())
     }
 
@@ -175,29 +180,38 @@ impl Harness {
     fn start(name: &str) -> Self {
         let runs_dir = std::env::temp_dir().join(format!("procheck-orchestrator-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&runs_dir);
-        let orchestrator = Arc::new(Orchestrator::default());
-        let factory = Arc::new(FakeFactory::default());
-        let workspace = Arc::new(FakeWorkspace::default());
-        let notices = Arc::new(Mutex::new(Vec::new()));
-        let sink = Arc::clone(&notices);
+        let mut harness = Self {
+            orchestrator: Arc::new(Orchestrator::default()),
+            factory: Arc::new(FakeFactory::default()),
+            workspace: Arc::new(FakeWorkspace::default()),
+            notices: Arc::new(Mutex::new(Vec::new())),
+            session: Session { addr: String::new(), token: String::new(), run: String::new() },
+            runs_dir,
+        };
+        harness.session = harness.open(None);
+        harness
+    }
+
+    fn open(&self, resume: Option<String>) -> Session {
+        let sink = Arc::clone(&self.notices);
         let launch = Launch {
-            runs_dir: runs_dir.clone(),
+            runs_dir: self.runs_dir.clone(),
             stage: "build".into(),
-            workspace: Arc::clone(&workspace) as Arc<dyn Workspace>,
-            factory: Arc::clone(&factory) as Arc<dyn HostFactory>,
+            workspace: Arc::clone(&self.workspace) as Arc<dyn Workspace>,
+            factory: Arc::clone(&self.factory) as Arc<dyn HostFactory>,
             notify: Arc::new(move |notice| sink.lock().unwrap().push(notice)),
             model: Some("opus".into()),
             kickoff: "Build the plan".into(),
+            resume,
         };
-        let run = orchestrator.launch(launch).unwrap();
+        let run = self.orchestrator.launch(launch).unwrap();
         let config: Value = serde_json::from_str(&std::fs::read_to_string(run.store.mcp_file()).unwrap()).unwrap();
         let server = &config["mcpServers"][mcp::SERVER_NAME];
-        let session = Session {
+        Session {
             addr: server["env"][mcp::BRIDGE_ENV].as_str().unwrap().into(),
             token: server["env"][mcp::TOKEN_ENV].as_str().unwrap().into(),
             run: server["args"][3].as_str().unwrap().into(),
-        };
-        Self { orchestrator, factory, workspace, notices, session, runs_dir }
+        }
     }
 
     fn call(&self, name: &str, arguments: Value) -> (Value, bool) {
@@ -284,7 +298,7 @@ fn the_master_spawns_two_subagents_then_verifies_commits_and_ticks() {
     let saved = run.store.read().unwrap().unwrap();
     assert_eq!(saved.agents.len(), 3);
     let events = run.store.events().unwrap();
-    assert!(events.iter().any(|e| e.agent == "master" && matches!(e.kind, super::store::EventKind::Commit { task: 1, .. })));
+    assert!(events.iter().any(|e| e.agent == "master" && matches!(e.kind, super::store::EventKind::Commit { task: Some(1), .. })));
     harness.finish();
 }
 
@@ -294,10 +308,13 @@ fn a_request_outside_the_policy_waits_for_the_user() {
     harness.spawn("1.1", &["docs/"], 1, json!({ "read": "C:/elsewhere/secret.txt" }));
     let (agent, ask_id) = harness.pending_ask();
     assert_eq!(agent, "1.1");
+    let run = harness.orchestrator.get(&harness.session.run).unwrap();
+    assert_eq!(run.pending_asks()[0].ask.id, ask_id);
     assert_eq!(harness.ok("agent_wait", json!({ "names": ["1.1"], "timeout_ms": 2000 }))["agents"][0]["state"], "asking");
     assert!(harness.orchestrator.answer(&harness.session.run, "1.1", &ask_id, AskAnswer::Allow).unwrap());
     assert_eq!(harness.ok("agent_wait", json!({ "names": ["1.1"], "timeout_ms": 5000 }))["agents"][0]["state"], "idle");
     assert_eq!(harness.factory.host(1).verdicts(), [true]);
+    assert!(run.pending_asks().is_empty());
     harness.finish();
 }
 
@@ -313,5 +330,40 @@ fn a_paused_run_refuses_to_start_the_next_task() {
     harness.orchestrator.stop(&harness.session.run).unwrap();
     assert_eq!(run.status(), RunStatus::Stopped);
     assert!(harness.call("agent_read", json!({ "name": "1.1" })).1);
+    harness.finish();
+}
+
+#[test]
+fn a_stopped_run_resumes_its_master_session_and_keeps_its_agents() {
+    let harness = Harness::start("resume");
+    harness.spawn("1.1", &["docs/"], 1, json!({}));
+    harness.ok("agent_wait", json!({ "names": ["master", "1.1"], "timeout_ms": 5000 }));
+    let id = harness.session.run.clone();
+    harness.orchestrator.stop(&id).unwrap();
+
+    let resumed = harness.open(Some(id.clone()));
+    assert_eq!(resumed.run, id);
+    assert_ne!(resumed.token, harness.session.token);
+    assert_eq!(harness.factory.sessions.lock().unwrap()[2].as_deref(), Some(MASTER_SESSION));
+    let run = harness.orchestrator.get(&id).unwrap();
+    assert_eq!(run.status(), RunStatus::Running);
+    let agents = run.record().agents;
+    assert_eq!(agents.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["1.1", "master"]);
+    assert_eq!(agents[0].state, AgentState::Done);
+    let (_, is_error) = harness.call("agent_read", json!({ "name": "master" }));
+    assert!(is_error, "the old token no longer reaches the resumed run");
+    harness.finish();
+}
+
+#[test]
+fn a_tester_owns_no_path_and_fixes_are_committed_with_their_own_message() {
+    let harness = Harness::start("tester");
+    harness.ok("agent_spawn", json!({ "name": "tester", "role": "tester", "owns": [], "brief": "{}" }));
+    let read = harness.ok("agent_read", json!({ "name": "tester" }));
+    assert_eq!(read["events"][0]["owns"], json!([]));
+    assert!(harness.call("run_commit", json!({})).1);
+    assert_eq!(harness.ok("run_commit", json!({ "message": "fix(web): the build" }))["sha"], "abc1234");
+    harness.ok("dod_set", json!({ "row": 0, "result": "pass", "evidence": "pnpm build passed" }));
+    assert_eq!(harness.workspace.calls(), ["commit fix(web): the build", "dod 0 true"]);
     harness.finish();
 }
