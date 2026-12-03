@@ -11,6 +11,7 @@ use crate::container::AppDirectories;
 use crate::features::chats::runner::ChatRuns;
 use crate::features::chats::store::ChatStore;
 use crate::features::projects::artifacts::generate::GenerationRuns;
+use crate::features::projects::scaffolding::session::SessionStores;
 use crate::features::projects::registry::ProjectRegistry;
 use crate::features::settings::SettingsStore;
 use crate::infra::logger;
@@ -67,6 +68,11 @@ pub fn run() {
             commands::projects::projects_reveal,
             commands::projects::projects_open_in_vscode,
             commands::scaffolding::projects_scaffolding_get,
+            commands::scaffolding::projects_scaffolding_start,
+            commands::scaffolding::projects_scaffolding_send,
+            commands::scaffolding::projects_scaffolding_messages,
+            commands::scaffolding::projects_scaffolding_document,
+            commands::scaffolding::projects_scaffolding_approve,
             commands::settings::settings_get,
             commands::settings::settings_save,
             commands::settings::settings_pick_folder,
@@ -118,6 +124,7 @@ pub fn run() {
             app.manage(HostRegistry::default());
             app.manage(AskBroker::default());
             app.manage(GenerationRuns::default());
+            app.manage(SessionStores::default());
             start_idle_reaper(app.handle().clone());
             Ok(())
         })

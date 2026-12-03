@@ -82,13 +82,7 @@ pub fn build(input: &PromptInput<'_>) -> String {
         DocumentLanguage::En => TEMPLATE_EN,
     };
     let step = &input.phase.steps[input.step];
-    let client = input.client.unwrap_or_default();
-    let phase_prompt = if client.is_empty() {
-        input.phase.prompt.replace(" ({client})", "")
-    } else {
-        input.phase.prompt.clone()
-    };
-    let phase_prompt = fill(&phase_prompt, &[("project", input.project), ("client", client)]);
+    let phase_prompt = phase_prompt(&input.phase.prompt, input.project, input.client);
 
     let artifacts = list(step.artifacts.iter().map(|artifact| {
         let template = match &artifact.template {
@@ -118,6 +112,13 @@ pub fn build(input: &PromptInput<'_>) -> String {
             ("previous", &previous),
         ],
     )
+}
+
+/// The phase prompt with the project and client filled in; without a client its ` ({client})` goes.
+pub fn phase_prompt(prompt: &str, project: &str, client: Option<&str>) -> String {
+    let client = client.unwrap_or_default();
+    let prompt = if client.is_empty() { prompt.replace(" ({client})", "") } else { prompt.to_owned() };
+    fill(&prompt, &[("project", project), ("client", client)])
 }
 
 /// The message that resumes the session of a run whose output has gaps.
@@ -168,7 +169,7 @@ fn list(lines: impl Iterator<Item = String>, words: &Words) -> String {
 
 /// Replaces each `{key}` of `template` with its value. The values are not scanned again, so text
 /// of a customization that contains a placeholder is kept as it is.
-fn fill(template: &str, values: &[(&str, &str)]) -> String {
+pub fn fill(template: &str, values: &[(&str, &str)]) -> String {
     let mut out = String::with_capacity(template.len());
     let mut rest = template;
     while let Some(open) = rest.find('{') {

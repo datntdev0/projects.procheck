@@ -1,9 +1,20 @@
-//! The Scaffolding phase page: its stage and whether the Initial phase has opened it.
+//! The Scaffolding phase page: its stage, whether the Initial phase has opened it, and the agent
+//! sessions of its document stages. A turn streams its events over a channel and resolves with the
+//! recorded answer; stopping it and answering its requests go through `chats_stop` / `chats_answer`
+//! with the session id.
+use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Runtime};
 
 use super::{CommandError, CommandResult, blocking};
+use crate::agents::asks::AskBroker;
+use crate::agents::registry::HostRegistry;
+use crate::container::AppDirectories;
+use crate::features::chats::ChatMessage;
+use crate::features::chats::runner::{ChatEvent, ChatRuns, TurnResult};
 use crate::features::projects::registry::ProjectRegistry;
-use crate::features::projects::scaffolding::{self, ScaffoldingError, ScaffoldingView};
+use crate::features::projects::scaffolding::session::{self, SessionStores, StageContext, StageDocument};
+use crate::features::projects::scaffolding::{self, ScaffoldingError, ScaffoldingView, Stage};
+use crate::features::settings::SettingsStore;
 
 impl From<ScaffoldingError> for CommandError {
     fn from(e: ScaffoldingError) -> Self {
@@ -13,7 +24,73 @@ impl From<ScaffoldingError> for CommandError {
 
 #[tauri::command]
 pub async fn projects_scaffolding_get<R: Runtime>(app: AppHandle<R>, id: String) -> CommandResult<ScaffoldingView> {
-    blocking(move || scaffolding::view(&app.state::<ProjectRegistry>(), &id))
-        .await?
-        .map_err(Into::into)
+    blocking(move || view(&app, &id)).await?
+}
+
+#[tauri::command]
+pub async fn projects_scaffolding_start<R: Runtime>(app: AppHandle<R>, id: String, stage: Stage, inputs: Vec<String>) -> CommandResult<ScaffoldingView> {
+    blocking(move || {
+        with_context(&app, |ctx| session::start(ctx, &id, stage, &inputs))?;
+        view(&app, &id)
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn projects_scaffolding_send<R: Runtime>(
+    app: AppHandle<R>,
+    id: String,
+    stage: Stage,
+    text: Option<String>,
+    on_event: Channel<ChatEvent>,
+) -> CommandResult<TurnResult> {
+    blocking(move || {
+        let mut emit = |event: ChatEvent| {
+            if let Err(e) = on_event.send(event) {
+                log::debug!("scaffolding event not delivered: {e}");
+            }
+        };
+        with_context(&app, |ctx| session::send(ctx, &id, stage, text.as_deref(), &mut emit))
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn projects_scaffolding_messages<R: Runtime>(app: AppHandle<R>, id: String, stage: Stage) -> CommandResult<Vec<ChatMessage>> {
+    blocking(move || with_context(&app, |ctx| session::messages(ctx, &id, stage))).await?
+}
+
+#[tauri::command]
+pub async fn projects_scaffolding_document<R: Runtime>(app: AppHandle<R>, id: String, stage: Stage) -> CommandResult<StageDocument> {
+    blocking(move || session::document(&app.state::<ProjectRegistry>(), &id, stage).map_err(Into::into)).await?
+}
+
+#[tauri::command]
+pub async fn projects_scaffolding_approve<R: Runtime>(app: AppHandle<R>, id: String, stage: Stage) -> CommandResult<ScaffoldingView> {
+    blocking(move || {
+        let running = app.state::<ChatRuns>().running();
+        session::approve(&app.state::<ProjectRegistry>(), &id, stage, &running)?;
+        view(&app, &id)
+    })
+    .await?
+}
+
+fn view<R: Runtime>(app: &AppHandle<R>, id: &str) -> CommandResult<ScaffoldingView> {
+    let running = app.state::<ChatRuns>().running();
+    Ok(scaffolding::view(&app.state::<ProjectRegistry>(), id, &running)?)
+}
+
+fn with_context<R: Runtime, T>(app: &AppHandle<R>, job: impl FnOnce(&StageContext<'_>) -> Result<T, ScaffoldingError>) -> CommandResult<T> {
+    let agents = app.state::<SettingsStore>().get().agents;
+    let ctx = StageContext {
+        registry: &app.state::<ProjectRegistry>(),
+        stores: &app.state::<SessionStores>(),
+        runs: &app.state::<ChatRuns>(),
+        hosts: &app.state::<HostRegistry>(),
+        asks: &app.state::<AskBroker>(),
+        claude: agents.claude,
+        codex: agents.codex,
+        cli_dir: app.state::<AppDirectories>().cli_dir(),
+    };
+    Ok(job(&ctx)?)
 }

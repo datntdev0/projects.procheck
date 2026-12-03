@@ -56,3 +56,38 @@
     .stg a:nth-child(n + 3) { border-top: 1px solid var(--border-subtle); }
   }
 }
+
+// Document stages (Design, Plan): inputs, then the agent session beside the document under review.
+.scaffolding-page {
+  .sc-inputs .panel-head { align-items: flex-start; gap: var(--space-3); }
+  .sc-in-group { padding: 8px var(--space-4); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: .06em; font-weight: var(--weight-semibold); color: var(--fg-muted); background: var(--bg-surface-2); border-top: 1px solid var(--border-subtle); border-bottom: 1px solid var(--border-subtle); }
+  .sc-in-list { list-style: none; margin: 0; padding: 0; }
+  .sc-in-list li + li { border-top: 1px solid var(--border-subtle); }
+  .sc-in-list label { display: flex; align-items: center; gap: var(--space-3); padding: 7px var(--space-4); font-size: var(--text-sm); cursor: pointer; min-width: 0; }
+  .sc-in-list label:hover { background: var(--bg-hover); }
+  .sc-in-list .mono { flex: 1; min-width: 0; font-size: var(--text-xs); }
+  .sc-in-none { padding: var(--space-5) var(--space-4); font-size: var(--text-sm); color: var(--fg-subtle); }
+  .sc-in-foot { display: flex; align-items: center; gap: var(--space-3); padding: 10px var(--space-4); border-top: 1px solid var(--border-default); background: var(--bg-surface-2); border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
+
+  .sc-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: var(--space-4); align-items: start; }
+  .sc-session { display: flex; flex-direction: column; max-height: calc(100vh - 260px); min-height: 420px; }
+  .sc-thread { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-4); }
+  .sc-brief { border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--bg-surface-2); font-size: var(--text-xs); }
+  .sc-brief summary { display: flex; align-items: center; gap: 6px; padding: 6px 10px; cursor: pointer; color: var(--fg-muted); }
+  .sc-brief pre { margin: 0; padding: 8px 10px; max-height: 280px; overflow: auto; white-space: pre-wrap; font-size: 11.5px; border-top: 1px solid var(--border-subtle); }
+  .sc-reply { display: flex; gap: var(--space-2); align-items: flex-end; padding: 10px var(--space-3); border-top: 1px solid var(--border-default); }
+  .sc-reply textarea, .sc-changes textarea { flex: 1; min-width: 0; resize: vertical; font: inherit; font-size: var(--text-sm); padding: 6px 8px; border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--bg-surface); color: var(--fg-default); }
+  .sc-review .panel-head { gap: var(--space-2); }
+  .sc-review .tag.is-success { color: var(--success-fg); }
+  .sc-doc { padding: var(--space-3) var(--space-4); max-height: calc(100vh - 330px); overflow-y: auto; }
+  .sc-doc-path { margin-bottom: var(--space-2); }
+  .sc-doc-none { padding: var(--space-5) var(--space-4); }
+  .sc-review-acts, .sc-changes-acts { display: flex; justify-content: flex-end; gap: var(--space-2); padding: 10px var(--space-4); border-top: 1px solid var(--border-default); }
+  .sc-changes { display: flex; flex-direction: column; gap: var(--space-2); padding: 10px var(--space-4) 0; border-top: 1px solid var(--border-default); }
+  .sc-changes textarea { width: 100%; }
+  .sc-changes-acts { border-top: 0; padding: 0 0 10px; }
+
+  @container canvas (max-width: 1100px) {
+    .sc-cols { grid-template-columns: minmax(0, 1fr); }
+  }
+}

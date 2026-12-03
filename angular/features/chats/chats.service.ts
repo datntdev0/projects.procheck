@@ -10,7 +10,7 @@ import { ChatSession } from './chat-session';
 import type { AskAnswer } from '@features/asks/asks.model';
 
 import type { ChatEvent, ChatMessage, ChatScope, ChatSummary, ChatsOverview, LiveTurn, TurnResult, UsageLimits } from './chats.model';
-import { withDelta, withItem } from './chats.model';
+import { withDelta, withItem, withoutKey } from './chats.model';
 
 interface ChatPaths {
   chatsDir: string;
@@ -23,11 +23,6 @@ const RECHECK_ON: string[] = ['signedOut', 'notInstalled'];
 function upsert(list: ChatSummary[], chat: ChatSummary): ChatSummary[] {
   const rest = list.filter((c) => c.id !== chat.id);
   return [chat, ...rest].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-}
-
-function withoutKey<T>(record: Record<string, T>, key: string): Record<string, T> {
-  const { [key]: _removed, ...rest } = record;
-  return rest;
 }
 
 /**

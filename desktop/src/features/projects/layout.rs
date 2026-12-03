@@ -118,6 +118,11 @@ impl ProjectDirectories {
         self.procheck_dir().join(SCAFFOLDING_STATE_FILE)
     }
 
+    /// Agent sessions of the Scaffolding stages; not versioned (below `.procheck\chats\`).
+    pub fn scaffolding_sessions_dir(&self) -> PathBuf {
+        self.chats_dir().join(SCAFFOLDING_PHASE_DIR)
+    }
+
     /// Folders every new project starts with.
     pub fn scaffold(&self) -> [PathBuf; 6] {
         [

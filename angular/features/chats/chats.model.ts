@@ -142,6 +142,11 @@ export function withDelta(items: ChatItem[], index: number, text: string): ChatI
   return withItem(items, index, next);
 }
 
+export function withoutKey<T>(record: Record<string, T>, key: string): Record<string, T> {
+  const { [key]: _removed, ...rest } = record;
+  return rest;
+}
+
 export function withItem(items: ChatItem[], index: number, item: ChatItem): ChatItem[] {
   const next = [...items];
   next[index] = item;

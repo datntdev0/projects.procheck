@@ -2,13 +2,13 @@
 //! answer first; what is left waits for the user without a time limit. Cancelling a chat's requests,
 //! or dropping the broker, denies them.
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Mutex, MutexGuard};
 
 use super::audit::{self, AuditRecord};
-use super::policy;
+use super::policy::{self, PolicyDirs};
 use super::{AskAnswer, AskKind, AskRequest, Decider, PendingAsk, Resolution, Verdict, question_input};
 use crate::agents::usage::now;
 
@@ -19,7 +19,7 @@ const GRANTED_REASON: &str = "Allowed for this chat";
 
 pub struct AskScope<'a> {
     pub owner: &'a str,
-    pub project_dir: Option<&'a Path>,
+    pub policy: Option<PolicyDirs<'a>>,
     pub audit_file: Option<PathBuf>,
 }
 
@@ -90,7 +90,7 @@ impl AskBroker {
 
     fn settle(&self, scope: &AskScope<'_>, request: &AskRequest, opened: &mut dyn FnMut(&PendingAsk)) -> Resolution {
         if let AskKind::Permission { tool, .. } = &request.kind {
-            if let Some(ruling) = policy::evaluate(scope.project_dir, tool, &request.input) {
+            if let Some(ruling) = policy::evaluate(scope.policy, tool, &request.input) {
                 return decided(request, ruling.allow, Decider::Policy, Some(ruling.reason.to_owned()));
             }
             if self.granted(scope.owner, &policy::grant_key(tool, &request.input)) {
@@ -175,6 +175,7 @@ fn decided(request: &AskRequest, allow: bool, decided_by: Decider, reason: Optio
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
     use std::sync::Arc;
     use std::thread;
     use std::time::Duration;
@@ -186,6 +187,10 @@ mod tests {
 
     const OWNER: &str = "c1";
 
+    fn project(root: &Path) -> PolicyDirs<'_> {
+        PolicyDirs { read: root, write: root }
+    }
+
     fn bash(command: &str) -> AskRequest {
         AskRequest {
             request_id: "r1".into(),
@@ -196,7 +201,7 @@ mod tests {
     }
 
     fn scope(project: Option<&Path>) -> AskScope<'_> {
-        AskScope { owner: OWNER, project_dir: project, audit_file: None }
+        AskScope { owner: OWNER, policy: project.map(self::project), audit_file: None }
     }
 
     fn answer_when_open(broker: &Arc<AskBroker>, answer: AskAnswer) -> thread::JoinHandle<bool> {
@@ -295,7 +300,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let broker = AskBroker::default();
         let root = Path::new(r"C:\Work\billing");
-        let scope = AskScope { owner: OWNER, project_dir: Some(root), audit_file: Some(dir.join("c1.asks.jsonl")) };
+        let scope = AskScope { owner: OWNER, policy: Some(self::project(root)), audit_file: Some(dir.join("c1.asks.jsonl")) };
         let request = AskRequest {
             request_id: "r1".into(),
             tool_use_id: None,

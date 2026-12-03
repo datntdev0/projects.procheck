@@ -4,7 +4,7 @@ import { PhaseChipComponent } from '@components/badge/phase-chip.component';
 import { EmptyStateComponent } from '@components/empty-state/empty-state.component';
 import { ArtifactsStore } from '@features/projects/artifacts.store';
 import { ProjectsService } from '@features/projects/projects.service';
-import { ScaffoldingStageId, ScaffoldingView, isStageId } from '@features/projects/scaffolding.model';
+import { DOCUMENT_STAGES, ScaffoldingStageId, ScaffoldingView, isStageId } from '@features/projects/scaffolding.model';
 import { ScaffoldingService } from '@features/projects/scaffolding.service';
 import { injectRouteParam } from '@layout/breadcrumbs';
 import { injectCurrentProject, injectCurrentProjectId } from '@layout/current-project';
@@ -15,6 +15,7 @@ import { TranslatePipe } from '@shared/i18n/translate.pipe';
 
 import { emptySteps, phasePercent, toInitialSteps } from '../initial-phase/initial-steps';
 import { ProjectGateComponent } from '../project/project-gate.component';
+import { DocumentStageComponent } from './document-stage.component';
 import { ScaffoldingLockedComponent } from './scaffolding-locked.component';
 import { STAGE_ICON, activeStage, stageState } from './scaffolding-stages';
 import { StageStripComponent } from './stage-strip.component';
@@ -24,7 +25,7 @@ export const STAGE_PARAM = 'stage';
 /** Scaffolding phase (ported from _proto/scaffolding/screens/scaffolding.js): locked until the Initial phase is signed off, then one stage at a time. */
 @Component({
   selector: 'pc-scaffolding-page',
-  imports: [EmptyStateComponent, PhaseChipComponent, ProjectGateComponent, ScaffoldingLockedComponent, StageStripComponent, TranslatePipe],
+  imports: [DocumentStageComponent, EmptyStateComponent, PhaseChipComponent, ProjectGateComponent, ScaffoldingLockedComponent, StageStripComponent, TranslatePipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(window:focus)': 'onWindowFocus()' },
   template: `
@@ -48,7 +49,18 @@ export const STAGE_PARAM = 'stage';
               <pc-stage-strip [projectId]="current.id" [stage]="state.stage" [active]="stage" />
 
               <div class="tab-panel" role="tabpanel" [attr.data-testid]="'scaffolding-panel-' + stage">
-                <pc-empty-state [icon]="stageIcon[stage]" [title]="'sc.stage.' + stage | t" [description]="stageDescription(stage)" />
+                @if (documentStage(); as stageView) {
+                  <pc-document-stage
+                    [projectId]="current.id"
+                    [stage]="stageView"
+                    [candidates]="state.candidates"
+                    [agent]="state.agent ?? 'claude'"
+                    (viewChange)="view.set($event)"
+                    (turnEnded)="load(current.id)"
+                  />
+                } @else {
+                  <pc-empty-state [icon]="stageIcon[stage]" [title]="'sc.stage.' + stage | t" [description]="stageDescription(stage)" />
+                }
               </div>
             }
           }
@@ -77,6 +89,12 @@ export class ScaffoldingPageComponent {
     return isStageId(wanted) && stageState(view.stage, wanted) !== 'locked' ? wanted : activeStage(view.stage);
   });
 
+  protected readonly documentStage = computed(() => {
+    const stage = this.active();
+    if (!stage || !DOCUMENT_STAGES.includes(stage)) return null;
+    return this.view()?.stages.find((s) => s.id === stage) ?? null;
+  });
+
   protected readonly initialPercent = computed(() => {
     const overview = this.artifacts.overview(this.projectId());
     return phasePercent(overview?.steps.length ? toInitialSteps(overview.steps) : emptySteps());
@@ -99,7 +117,7 @@ export class ScaffoldingPageComponent {
     return `${this.i18n.t(`sc.stage.${stage}.d` as TranslationKey)} ${this.i18n.t('sc.soon')}`;
   }
 
-  private async load(id: string): Promise<void> {
+  protected async load(id: string): Promise<void> {
     try {
       const view = await this.service.view(id);
       if (id !== this.projectId()) return;

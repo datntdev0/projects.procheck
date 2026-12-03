@@ -1,19 +1,35 @@
 //! The Scaffolding phase: the stage it is at (`.procheck\scaffolding.json`) and the gate that opens
 //! it. A project that starts at Scaffolding is open from the start; one that starts at Initial opens
 //! once every artifact of the sign-off step is approved. A project that starts at SDLC skipped it.
+//! The document stages (Design, Plan) each run one agent session that writes their document into
+//! `artifacts\scaffolding\`; the user reviews and approves it to move on.
+pub mod inputs;
+pub mod prompt;
+pub mod session;
+pub mod state;
+
 use serde::{Deserialize, Serialize};
 
 use super::ProjectPhase;
 use super::artifacts::catalog::{self, ReviewStatus, StepArtifact, StepState, StepStatus};
+use super::artifacts::history::{self, HistoryError};
 use super::artifacts::{self, ArtifactsError, Loaded};
 use super::customization::{self, CustomizationError};
-use super::layout::ProjectDirectories;
 use super::registry::ProjectRegistry;
-use crate::infra::storage::{StorageError, json_file};
+use crate::agents::AgentId;
+use crate::features::chats::runner::ChatRunError;
+use crate::features::chats::store::ChatStoreError;
+use crate::infra::storage::StorageError;
+use inputs::InputCandidate;
+use state::{Approval, StageRecord};
+
+/// Where the documents of the Scaffolding phase live, relative to the project directory.
+pub const SCAFFOLDING_DIR: &str = "artifacts/scaffolding";
 
 const GATE_STEP: &str = "signoff";
+const STAGES: [Stage; 4] = [Stage::Design, Stage::Plan, Stage::Build, Stage::Verify];
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Stage {
     #[default]
@@ -24,6 +40,40 @@ pub enum Stage {
     Done,
 }
 
+impl Stage {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Design => "design",
+            Self::Plan => "plan",
+            Self::Build => "build",
+            Self::Verify => "verify",
+            Self::Done => "done",
+        }
+    }
+
+    pub fn index(self) -> usize {
+        STAGES.iter().position(|s| *s == self).unwrap_or(STAGES.len() - 1)
+    }
+
+    pub fn next(self) -> Self {
+        STAGES.get(self.index() + 1).copied().unwrap_or(Self::Done)
+    }
+
+    /// The document the stage's agent writes into `artifacts\scaffolding\`; `None` for the stages
+    /// that are not a document session.
+    pub fn document(self) -> Option<&'static str> {
+        match self {
+            Self::Design => Some("architecture-overview.md"),
+            Self::Plan => Some("scaffolding-plan.md"),
+            _ => None,
+        }
+    }
+
+    pub fn document_path(self) -> Option<String> {
+        self.document().map(|d| format!("{SCAFFOLDING_DIR}/{d}"))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Access {
@@ -32,10 +82,15 @@ pub enum Access {
     Skipped,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct State {
-    stage: Stage,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StageStatus {
+    /// No session yet: the user picks the inputs.
+    Setup,
+    /// The session runs or ran, and the document does not exist yet.
+    Working,
+    Review,
+    Approved,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -48,12 +103,28 @@ pub struct Prerequisite {
     pub gate: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StageView {
+    pub id: Stage,
+    pub status: StageStatus,
+    pub session: Option<String>,
+    pub running: bool,
+    pub inputs: Vec<String>,
+    pub rounds: u32,
+    pub document: Option<String>,
+    pub approved: Option<Approval>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScaffoldingView {
     pub access: Access,
     pub stage: Stage,
+    pub agent: Option<AgentId>,
     pub prerequisites: Vec<Prerequisite>,
+    pub stages: Vec<StageView>,
+    pub candidates: Vec<InputCandidate>,
 }
 
 #[derive(Debug)]
@@ -61,6 +132,16 @@ pub enum ScaffoldingError {
     Artifacts(ArtifactsError),
     Customization(CustomizationError),
     Storage(StorageError),
+    Chat(ChatStoreError),
+    Run(ChatRunError),
+    /// The phase is locked or skipped, or the stage is not open yet.
+    Locked,
+    /// The stage is not a document session, or is not in the state the action needs.
+    InvalidStage,
+    /// The chosen inputs are empty or not inputs this stage may take.
+    InvalidInputs,
+    /// The stage's agent is answering.
+    Busy,
 }
 
 impl ScaffoldingError {
@@ -69,6 +150,12 @@ impl ScaffoldingError {
             Self::Artifacts(e) => e.code(),
             Self::Customization(e) => e.code(),
             Self::Storage(_) => "storage",
+            Self::Chat(e) => e.code(),
+            Self::Run(e) => e.code(),
+            Self::Locked => "locked",
+            Self::InvalidStage => "invalidStage",
+            Self::InvalidInputs => "invalidInputs",
+            Self::Busy => "busy",
         }
     }
 }
@@ -79,6 +166,12 @@ impl std::fmt::Display for ScaffoldingError {
             Self::Artifacts(e) => write!(f, "{e}"),
             Self::Customization(e) => write!(f, "{e}"),
             Self::Storage(e) => write!(f, "{e}"),
+            Self::Chat(e) => write!(f, "{e}"),
+            Self::Run(e) => write!(f, "{e}"),
+            Self::Locked => write!(f, "the Scaffolding phase or this stage is not open"),
+            Self::InvalidStage => write!(f, "the stage cannot do this now"),
+            Self::InvalidInputs => write!(f, "choose at least one input from the project"),
+            Self::Busy => write!(f, "the agent of this stage is still answering"),
         }
     }
 }
@@ -88,6 +181,12 @@ impl std::error::Error for ScaffoldingError {}
 impl From<ArtifactsError> for ScaffoldingError {
     fn from(e: ArtifactsError) -> Self {
         Self::Artifacts(e)
+    }
+}
+
+impl From<HistoryError> for ScaffoldingError {
+    fn from(e: HistoryError) -> Self {
+        Self::Artifacts(e.into())
     }
 }
 
@@ -103,29 +202,75 @@ impl From<StorageError> for ScaffoldingError {
     }
 }
 
-pub fn view(registry: &ProjectRegistry, id: &str) -> Result<ScaffoldingView, ScaffoldingError> {
+impl From<ChatStoreError> for ScaffoldingError {
+    fn from(e: ChatStoreError) -> Self {
+        Self::Chat(e)
+    }
+}
+
+impl From<ChatRunError> for ScaffoldingError {
+    fn from(e: ChatRunError) -> Self {
+        Self::Run(e)
+    }
+}
+
+/// `running` lists the sessions that are answering.
+pub fn view(registry: &ProjectRegistry, id: &str, running: &[String]) -> Result<ScaffoldingView, ScaffoldingError> {
     let loaded = artifacts::load(registry, id)?;
     let phase = loaded.manifest.phase;
     if phase == ProjectPhase::Sdlc {
         return Ok(ScaffoldingView {
             access: Access::Skipped,
             stage: Stage::default(),
+            agent: None,
             prerequisites: Vec::new(),
+            stages: Vec::new(),
+            candidates: Vec::new(),
         });
     }
     let language = loaded.manifest.document_language.ok_or(CustomizationError::NotSupported)?;
     customization::ensure_scaffolding(&loaded.dirs, language)?;
     let prerequisites = if phase == ProjectPhase::Initial { initial_prerequisites(&loaded)? } else { Vec::new() };
+    let state = state::read(&loaded.dirs)?;
+    let stages = STAGES.iter().map(|stage| stage_view(&loaded, *stage, &state.record(*stage), running)).collect();
     Ok(ScaffoldingView {
         access: access(phase, &prerequisites),
-        stage: read_stage(&loaded.dirs)?,
+        stage: state.stage,
+        agent: loaded.settings.as_ref().map(|s| s.cli),
         prerequisites,
+        stages,
+        candidates: inputs::candidates(&loaded)?,
     })
 }
 
-fn read_stage(dirs: &ProjectDirectories) -> Result<Stage, StorageError> {
-    let state: Option<State> = json_file::read(&dirs.scaffolding_state_file())?;
-    Ok(state.map(|s| s.stage).unwrap_or_default())
+/// Whether the project's Scaffolding phase is open, for the actions on its stages.
+pub fn require_open(loaded: &Loaded) -> Result<(), ScaffoldingError> {
+    let phase = loaded.manifest.phase;
+    let prerequisites = if phase == ProjectPhase::Initial { initial_prerequisites(loaded)? } else { Vec::new() };
+    match access(phase, &prerequisites) {
+        Access::Open => Ok(()),
+        Access::Locked | Access::Skipped => Err(ScaffoldingError::Locked),
+    }
+}
+
+fn stage_view(loaded: &Loaded, stage: Stage, record: &StageRecord, running: &[String]) -> StageView {
+    let document = stage.document_path().filter(|path| loaded.dirs.root.join(path).is_file());
+    let status = match (&record.session, &document, &record.approved) {
+        (None, _, _) => StageStatus::Setup,
+        (Some(_), None, _) => StageStatus::Working,
+        (Some(_), Some(_), None) => StageStatus::Review,
+        (Some(_), Some(_), Some(_)) => StageStatus::Approved,
+    };
+    StageView {
+        id: stage,
+        status,
+        running: record.session.as_ref().is_some_and(|s| running.contains(s)),
+        session: record.session.clone(),
+        inputs: record.inputs.clone(),
+        rounds: record.rounds,
+        document,
+        approved: record.approved.clone(),
+    }
 }
 
 fn initial_prerequisites(loaded: &Loaded) -> Result<Vec<Prerequisite>, ArtifactsError> {
@@ -155,6 +300,16 @@ fn access(phase: ProjectPhase, prerequisites: &[Prerequisite]) -> Access {
         ProjectPhase::Initial if prerequisites.iter().any(|p| p.gate && p.status == StepStatus::Done) => Access::Open,
         ProjectPhase::Initial => Access::Locked,
     }
+}
+
+/// The version of the stage's document: the commits that touched it.
+pub fn document_version(loaded: &Loaded, path: &str) -> u32 {
+    history::artifact_log(&loaded.dirs)
+        .map(|log| log.files.get(path).map_or(0, |f| f.version))
+        .unwrap_or_else(|e| {
+            log::warn!("could not read the history of {path}: {e}");
+            0
+        })
 }
 
 #[cfg(test)]
@@ -187,14 +342,11 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_state_file_means_the_design_stage() {
-        let dir = std::env::temp_dir().join(format!("procheck-scaffolding-{}", std::process::id()));
-        let dirs = ProjectDirectories::new(&dir);
-        assert_eq!(read_stage(&dirs).unwrap(), Stage::Design);
-
-        std::fs::create_dir_all(dirs.procheck_dir()).unwrap();
-        std::fs::write(dirs.scaffolding_state_file(), r#"{ "stage": "build" }"#).unwrap();
-        assert_eq!(read_stage(&dirs).unwrap(), Stage::Build);
-        std::fs::remove_dir_all(&dir).unwrap();
+    fn stages_follow_each_other_and_only_design_and_plan_write_a_document() {
+        assert_eq!(Stage::Design.next(), Stage::Plan);
+        assert_eq!(Stage::Verify.next(), Stage::Done);
+        assert_eq!(Stage::Done.next(), Stage::Done);
+        assert_eq!(Stage::Design.document_path().as_deref(), Some("artifacts/scaffolding/architecture-overview.md"));
+        assert_eq!(Stage::Build.document(), None);
     }
 }

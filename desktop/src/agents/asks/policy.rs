@@ -1,5 +1,5 @@
-//! Requests settled without asking: reading and editing files inside the project. Commands and
-//! anything outside the project go to the user.
+//! Requests settled without asking: reading files inside the project and editing files inside the
+//! folder the agent may write to. Commands and anything else go to the user.
 use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
@@ -17,18 +17,24 @@ pub struct Ruling {
     pub reason: &'static str,
 }
 
-pub fn evaluate(project_dir: Option<&Path>, tool: &str, input: &Value) -> Option<Ruling> {
-    let project_dir = project_dir?;
-    let reason = if EDIT_TOOLS.contains(&tool) {
-        EDIT_REASON
+#[derive(Debug, Clone, Copy)]
+pub struct PolicyDirs<'a> {
+    pub read: &'a Path,
+    pub write: &'a Path,
+}
+
+pub fn evaluate(dirs: Option<PolicyDirs<'_>>, tool: &str, input: &Value) -> Option<Ruling> {
+    let dirs = dirs?;
+    let (root, reason) = if EDIT_TOOLS.contains(&tool) {
+        (dirs.write, EDIT_REASON)
     } else if READ_TOOLS.contains(&tool) {
-        READ_REASON
+        (dirs.read, READ_REASON)
     } else {
         return None;
     };
     let target = PATH_KEYS.iter().find_map(|key| input.get(*key).and_then(Value::as_str));
     let inside = match target {
-        Some(target) => is_inside(project_dir, target),
+        Some(target) => is_inside(dirs.read, root, target),
         None => READ_TOOLS.contains(&tool),
     };
     inside.then_some(Ruling { allow: true, reason })
@@ -44,9 +50,9 @@ pub fn grant_key(tool: &str, input: &Value) -> String {
     }
 }
 
-fn is_inside(root: &Path, target: &str) -> bool {
+fn is_inside(base: &Path, root: &Path, target: &str) -> bool {
     let path = Path::new(target);
-    let joined = if path.is_absolute() { path.to_owned() } else { root.join(path) };
+    let joined = if path.is_absolute() { path.to_owned() } else { base.join(path) };
     let (Some(root), Some(path)) = (normalized(root), normalized(&joined)) else {
         return false;
     };
@@ -81,28 +87,43 @@ mod tests {
 
     const ROOT: &str = r"C:\Work\billing";
 
+    fn project(root: &Path) -> Option<PolicyDirs<'_>> {
+        Some(PolicyDirs { read: root, write: root })
+    }
+
     #[test]
     fn edits_inside_the_project_are_allowed() {
         let root = Path::new(ROOT);
-        let ruling = evaluate(Some(root), "Edit", &json!({ "file_path": r"C:\Work\billing\src\routes.ts" })).unwrap();
+        let ruling = evaluate(project(root), "Edit", &json!({ "file_path": r"C:\Work\billing\src\routes.ts" })).unwrap();
         assert!(ruling.allow);
         assert_eq!(ruling.reason, EDIT_REASON);
-        assert!(evaluate(Some(root), "Write", &json!({ "file_path": r"src\new.ts" })).is_some());
-        assert!(evaluate(Some(root), "Edit", &json!({ "file_path": r"c:\work\BILLING\a.ts" })).is_some());
+        assert!(evaluate(project(root), "Write", &json!({ "file_path": r"src\new.ts" })).is_some());
+        assert!(evaluate(project(root), "Edit", &json!({ "file_path": r"c:\work\BILLING\a.ts" })).is_some());
+    }
+
+    #[test]
+    fn an_agent_reads_the_whole_project_but_edits_only_its_folder() {
+        let root = Path::new(ROOT);
+        let write = root.join("artifacts").join("scaffolding");
+        let dirs = Some(PolicyDirs { read: root, write: &write });
+        assert!(evaluate(dirs, "Read", &json!({ "file_path": r"sources\brief.md" })).is_some());
+        assert!(evaluate(dirs, "Write", &json!({ "file_path": r"artifacts\scaffolding\overview.md" })).is_some());
+        assert_eq!(evaluate(dirs, "Write", &json!({ "file_path": r"artifacts\initial\scope\a.md" })), None);
+        assert_eq!(evaluate(dirs, "Edit", &json!({ "file_path": r"C:\Work\billing\procheck.json" })), None);
     }
 
     #[test]
     fn edits_outside_the_project_go_to_the_user() {
         let root = Path::new(ROOT);
-        assert_eq!(evaluate(Some(root), "Edit", &json!({ "file_path": r"C:\Work\other\a.ts" })), None);
-        assert_eq!(evaluate(Some(root), "Write", &json!({ "file_path": r"..\..\Windows\x.dll" })), None);
-        assert_eq!(evaluate(Some(root), "Edit", &json!({})), None);
+        assert_eq!(evaluate(project(root), "Edit", &json!({ "file_path": r"C:\Work\other\a.ts" })), None);
+        assert_eq!(evaluate(project(root), "Write", &json!({ "file_path": r"..\..\Windows\x.dll" })), None);
+        assert_eq!(evaluate(project(root), "Edit", &json!({})), None);
         assert_eq!(evaluate(None, "Edit", &json!({ "file_path": r"C:\Work\billing\a.ts" })), None);
     }
 
     #[test]
     fn commands_always_go_to_the_user() {
-        assert_eq!(evaluate(Some(Path::new(ROOT)), "Bash", &json!({ "command": "pnpm test" })), None);
+        assert_eq!(evaluate(project(Path::new(ROOT)), "Bash", &json!({ "command": "pnpm test" })), None);
     }
 
     #[test]

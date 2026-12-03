@@ -117,7 +117,7 @@ Phase Scaffolding (id `release` trong `ProjectPhase`) lấy kết quả đã ch�
 - 0.4: Route `scaffolding` và `scaffolding/:stage` (route con, nên trang không bị dựng lại khi đổi stage), có màn hình khoá, thanh stage và stage rỗng. Có e2e `playwright/desktop/scaffolding.spec.ts`.
 - 0.2 (UI): Project settings → Customization có nút chuyển Initial / Scaffolding. Phần Scaffolding sửa được prompt, instructions và template của 4 stage; save gửi cả hai phase, mỗi thay đổi template có `phase`. Điều khiển file template tách thành `pc-template-file`, dùng chung cho artifact và stage.
 
-### M1: Stage Design
+### M1: Stage Design ✅
 
 | # | Việc | Ghi chú |
 |---|---|---|
@@ -128,6 +128,13 @@ Phase Scaffolding (id `release` trong `ProjectPhase`) lấy kết quả đã ch�
 | 1.5 | Review: hiện `architecture-overview.md` (quyết định, service, codebase, ràng buộc), Approve / Request changes kèm lời nhắn → vòng mới, lịch sử phiên bản | Dùng lại `history.rs` và trạng thái artifact. Commit theo quy ước `scaffolding/design: …` |
 
 **Xong khi:** từ các artifact Initial, agent hỏi người dùng các quyết định, viết overview, người dùng yêu cầu sửa một vòng rồi duyệt.
+
+**Đã làm (2026-12-03):**
+- 1.1: Không đổi khoá của `HostRegistry`. Phiên của một stage là một chat (id riêng) nên dùng chung `HostRegistry`, `ChatRuns`, `AskBroker` với chat; khoá `run:<id>/<agent>` để dành cho M3, khi có nhiều agent trong một run.
+- 1.2: `ScaffoldingView.candidates` liệt kê file Initial (đánh dấu đã duyệt, được chọn sẵn) và sources. `projects_scaffolding_start` chỉ nhận đường dẫn có trong danh sách này, lưu vào `scaffolding.json` (`stages.design.inputs`) và commit `scaffolding/design: inputs`. Đầu vào bị khoá sau khi bắt đầu. Chưa có upload trong trang: nút "Thêm nguồn" dẫn sang trang Sources.
+- 1.3: Phiên lưu trong `.procheck/chats/scaffolding/` (đã bị `.gitignore`), chạy qua `runner::send` của chat với `ToolAccess::Agent { write_dir: "artifacts/scaffolding" }`. Policy của `AskBroker` tách thư mục đọc (cả project) và thư mục ghi (`artifacts/scaffolding/`): ghi ngoài thư mục này và mọi lệnh Bash đều hỏi người dùng. Lượt đầu gửi brief dựng từ `resources/prompts/scaffolding-stage.{vi,en}.md`.
+- 1.4: `pc-agent-session` (brief gập lại, tin nhắn, tool call, thẻ quyền và câu hỏi, trả lời, Stop). Stop và trả lời dùng `chats_stop` / `chats_answer` với id phiên.
+- 1.5: `pc-stage-review` hiện tài liệu và phiên bản (số commit). Mỗi lượt agent làm đổi tài liệu được commit thành một vòng (`scaffolding/design: claude · <model> · round N`, trailer `Procheck-Stage`, `Procheck-Round`) và bỏ duyệt cũ. "Yêu cầu sửa" gửi lời nhắn vào cùng phiên. "Duyệt" commit sửa tay của người dùng, ghi `approved` và chuyển phase sang Plan (`scaffolding/design: approved`).
 
 ### M2: Stage Plan (chỉ có master, chưa có subagent)
 

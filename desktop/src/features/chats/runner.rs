@@ -11,6 +11,7 @@ use serde::Serialize;
 use super::store::{ChatStore, ChatStoreError};
 use super::turn::{ItemChange, TurnItems};
 use super::{ChatItem, ChatMessage, ChatSummary, MessageStatus, Role, ToolAccess, UsageLimits, now, title_from};
+use crate::agents::asks::policy::PolicyDirs;
 use crate::agents::asks::{AskBroker, AskScope};
 use crate::agents::claude::host::ClaudeHost;
 use crate::agents::events::{HostEvent, Signal, TurnOutcome};
@@ -338,10 +339,10 @@ fn start_host(turn: &Turn<'_>, key: &HostKey) -> Result<Arc<dyn AgentHost>, Agen
 fn converse(turn: &Turn<'_>, host: &dyn AgentHost, emit: &mut dyn FnMut(ChatEvent)) -> Answer {
     let ctx = turn.ctx;
     let chat_id = turn.chat.id.as_str();
-    let project_dir = (ctx.access == ToolAccess::ProjectFiles).then_some(ctx.cwd.as_path());
+    let write_dir = write_dir(ctx);
     let scope = AskScope {
         owner: chat_id,
-        project_dir,
+        policy: write_dir.as_deref().map(|write| PolicyDirs { read: &ctx.cwd, write }),
         audit_file: Some(audit_file(ctx.store, chat_id)),
     };
     let mut items = TurnItems::default();
@@ -385,6 +386,14 @@ fn converse(turn: &Turn<'_>, host: &dyn AgentHost, emit: &mut dyn FnMut(ChatEven
                 return Answer { execution, items: items.finish(was_stopped) };
             }
         }
+    }
+}
+
+fn write_dir(ctx: &TurnContext<'_>) -> Option<PathBuf> {
+    match ctx.access {
+        ToolAccess::None => None,
+        ToolAccess::ProjectFiles => Some(ctx.cwd.clone()),
+        ToolAccess::Agent { write_dir } => Some(ctx.cwd.join(write_dir)),
     }
 }
 
