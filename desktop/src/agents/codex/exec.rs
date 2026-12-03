@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::runner::{Signal, TurnOutcome};
-use super::{ContextUsage, LimitKind, LimitWindow, TokenTotals, ToolAccess, UsageLimits, from_epoch_seconds, now};
-use crate::features::agents::{AgentId, CODEX_NO_UPDATE_CHECK};
+use crate::agents::cli::{AgentId, CODEX_NO_UPDATE_CHECK};
+use crate::agents::events::{Signal, ToolCall, TurnOutcome};
+use crate::agents::usage::{ContextUsage, LimitKind, LimitWindow, TokenTotals, ToolAccess, UsageLimits, from_epoch_seconds, now};
 
 const SESSIONS_DIR: &str = "sessions";
 const WINDOWS_SANDBOX: &str = "windows.sandbox=\"unelevated\"";
@@ -83,10 +83,7 @@ impl CodexTurn {
     fn on_item_started(&mut self, event: &Value) {
         let Some(item) = event.get("item") else { return };
         if text(item, "type") == Some("command_execution") {
-            self.tools.push(Signal::Tool {
-                name: "Bash".into(),
-                path: text(item, "command").map(str::to_owned),
-            });
+            self.tools.push(tool("Bash", text(item, "command"), item));
         }
     }
 
@@ -114,10 +111,7 @@ impl CodexTurn {
                 Some("delete") => "Delete",
                 _ => "Edit",
             };
-            self.tools.push(Signal::Tool {
-                name: name.into(),
-                path: text(change, "path").map(str::to_owned),
-            });
+            self.tools.push(tool(name, text(change, "path"), change));
         }
     }
 
@@ -233,6 +227,15 @@ fn limit_window(window: &Value) -> Option<LimitWindow> {
         kind: window.get("window_minutes").and_then(Value::as_u64).map_or(LimitKind::Other, LimitKind::from_minutes),
         used_percent: window.get("used_percent")?.as_f64()?.clamp(0.0, 100.0),
         resets_at,
+    })
+}
+
+fn tool(name: &str, path: Option<&str>, input: &Value) -> Signal {
+    Signal::Tool(ToolCall {
+        id: None,
+        name: name.into(),
+        path: path.map(str::to_owned),
+        input: input.clone(),
     })
 }
 

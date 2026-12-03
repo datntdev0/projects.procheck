@@ -14,7 +14,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::features::agents::AgentId;
+use crate::agents::AgentId;
 use crate::infra::storage::{StorageResult, json_file};
 use customization::Customization;
 use layout::ProjectDirectories;

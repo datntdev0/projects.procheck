@@ -1,0 +1,4 @@
+pc-assistant-demo { display: block; }
+
+.as-frame { --assistant-w: 400px; display: flex; height: 720px; width: var(--assistant-w); border: 1px solid var(--border-default); border-radius: var(--radius-lg); }
+.as-frame .as-messages { scroll-behavior: smooth; }

@@ -13,7 +13,7 @@ use super::repository::{self, LinkError, RepositoryStatus};
 use super::sources::import::{self, ImportError, ImportItem};
 use super::sources::{self, SourceProblem};
 use super::{DocumentLanguage, MANIFEST_VERSION, ProjectItem, ProjectManifest, ProjectPhase, ProjectSettings, clean, customization::{self, CustomizationError}, describe};
-use crate::features::agents::AgentId;
+use crate::agents::AgentId;
 use crate::features::chats::now;
 use crate::infra::storage::{StorageError, json_file};
 

@@ -1,44 +1,46 @@
-//! One chat turn: records the user's message, runs the CLI from the chat's working folder (the
-//! scratch folder, or the project directory of a project chat) with its Procheck home, resuming
-//! the chat's CLI session, streams the answer and records it.
+//! One chat turn: records the user's message, runs it in the chat's agent session, streams the
+//! answer with its tool calls, permission requests and questions, and records it.
+//! Claude Code chats keep a hosted session between turns; Codex chats run the CLI once per turn.
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
 use super::store::{ChatStore, ChatStoreError};
-use super::{ChatMessage, ChatSummary, ContextUsage, MessageStatus, Role, TokenTotals, ToolAccess, TurnError, UsageLimits, claude, codex, now, title_from};
-use crate::features::agents::{self, AgentError, AgentId};
+use super::turn::{ItemChange, TurnItems};
+use super::{ChatItem, ChatMessage, ChatSummary, MessageStatus, Role, ToolAccess, UsageLimits, now, title_from};
+use crate::agents::asks::{AskBroker, AskScope};
+use crate::agents::claude::host::ClaudeHost;
+use crate::agents::events::{HostEvent, Signal, TurnOutcome};
+use crate::agents::host::{AgentHost, HostConfig, HostKey};
+use crate::agents::oneshot::{self, CliRun, Execution};
+use crate::agents::registry::HostRegistry;
+use crate::agents::{AgentError, AgentId};
 use crate::features::settings::AgentSettings;
-use crate::infra::process::{self, KillSwitch, StreamingChild};
+use crate::infra::process::KillSwitch;
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum Signal {
-    Session { id: String, model: Option<String> },
-    Delta(String),
-    /// The CLI uses a tool: `Read` / `Write` / `Edit` / `Bash` …, with the file, pattern or command it works on.
-    Tool { name: String, path: Option<String> },
-}
-
-#[derive(Debug, Default)]
-pub struct TurnOutcome {
-    pub session_id: Option<String>,
-    pub model: Option<String>,
-    pub text: String,
-    pub context: Option<ContextUsage>,
-    pub totals: TokenTotals,
-    pub cost_usd: Option<f64>,
-    pub limits: Option<UsageLimits>,
-    pub error: Option<String>,
-}
+const POLL: Duration = Duration::from_millis(500);
+const INTERRUPT_GRACE: Duration = Duration::from_secs(15);
+const AUDIT_SUFFIX: &str = ".asks.jsonl";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ChatEvent {
     UserMessage { chat: ChatSummary, message: ChatMessage },
     Started { session_id: String, model: Option<String> },
-    Delta { text: String },
+    Delta { index: usize, text: String },
+    Item { index: usize, item: ChatItem },
+}
+
+impl From<ItemChange> for ChatEvent {
+    fn from(change: ItemChange) -> Self {
+        match change {
+            ItemChange::Delta { index, text } => Self::Delta { index, text },
+            ItemChange::Item { index, item } => Self::Item { index, item },
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -84,14 +86,32 @@ impl From<ChatStoreError> for ChatRunError {
     }
 }
 
-#[derive(Debug, Default)]
-struct RunSlot {
-    switch: Option<Arc<KillSwitch>>,
-    stop_requested: bool,
+enum Stopper {
+    Kill(Arc<KillSwitch>),
+    Interrupt(Arc<dyn AgentHost>),
 }
 
-/// Turns in progress, one per chat, so a turn can be stopped from another command.
-#[derive(Debug, Default)]
+impl Stopper {
+    fn stop(&self) {
+        match self {
+            Self::Kill(switch) => switch.kill(),
+            Self::Interrupt(host) => {
+                if let Err(e) = host.interrupt() {
+                    log::warn!("could not interrupt the agent: {e}");
+                    host.stop();
+                }
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct RunSlot {
+    stopper: Option<Stopper>,
+    stop_requested: Option<Instant>,
+}
+
+#[derive(Default)]
 pub struct ChatRuns {
     slots: Mutex<HashMap<String, RunSlot>>,
 }
@@ -102,9 +122,9 @@ impl ChatRuns {
         let Some(slot) = slots.get_mut(chat_id) else {
             return false;
         };
-        slot.stop_requested = true;
-        if let Some(switch) = &slot.switch {
-            switch.kill();
+        slot.stop_requested.get_or_insert_with(Instant::now);
+        if let Some(stopper) = &slot.stopper {
+            stopper.stop();
         }
         log::info!("stopping the turn of chat {chat_id}");
         true
@@ -126,15 +146,19 @@ impl ChatRuns {
         })
     }
 
-    fn attach(&self, chat_id: &str, switch: Arc<KillSwitch>) {
+    fn attach(&self, chat_id: &str, stopper: Stopper) {
         let mut slots = self.lock();
         let Some(slot) = slots.get_mut(chat_id) else {
             return;
         };
-        if slot.stop_requested {
-            switch.kill();
+        if slot.stop_requested.is_some() {
+            stopper.stop();
         }
-        slot.switch = Some(switch);
+        slot.stopper = Some(stopper);
+    }
+
+    fn stop_requested(&self, chat_id: &str) -> Option<Instant> {
+        self.lock().get(chat_id).and_then(|s| s.stop_requested)
     }
 
     fn lock(&self) -> MutexGuard<'_, HashMap<String, RunSlot>> {
@@ -153,17 +177,16 @@ impl Drop for RunGuard<'_> {
     }
 }
 
-/// Where a turn runs: the CLI settings, the Procheck CLI home of each CLI, the working folder and
-/// what the CLI may do there.
 pub struct TurnContext<'a> {
     pub store: &'a ChatStore,
     pub runs: &'a ChatRuns,
+    pub hosts: &'a HostRegistry,
+    pub asks: &'a AskBroker,
     pub claude: AgentSettings,
     pub codex: AgentSettings,
     pub cli_dir: PathBuf,
     pub cwd: PathBuf,
     pub access: ToolAccess,
-    /// Executable to run instead of the downloaded CLI (tests run a fake one).
     pub bin: Option<PathBuf>,
 }
 
@@ -174,6 +197,24 @@ impl TurnContext<'_> {
             AgentId::Codex => &self.codex,
         }
     }
+}
+
+struct Turn<'a> {
+    ctx: &'a TurnContext<'a>,
+    chat: &'a ChatSummary,
+    home: PathBuf,
+    prompt: &'a str,
+}
+
+impl Turn<'_> {
+    fn model(&self) -> Option<String> {
+        self.chat.selected_model.clone().or_else(|| self.ctx.settings(self.chat.agent).model.clone())
+    }
+}
+
+struct Answer {
+    execution: Execution,
+    items: Vec<ChatItem>,
 }
 
 pub fn send(ctx: &TurnContext<'_>, chat_id: &str, text: &str, emit: &mut dyn FnMut(ChatEvent)) -> Result<TurnResult, ChatRunError> {
@@ -188,15 +229,24 @@ pub fn send(ctx: &TurnContext<'_>, chat_id: &str, text: &str, emit: &mut dyn FnM
         message: user_message,
     });
 
-    let home = ctx.cli_dir.join(chat.agent.key());
-    let execution = execute(ctx, &chat, &home, prompt, emit);
-    let message = assistant_message(ctx.store, &execution);
+    let turn = Turn {
+        ctx,
+        chat: &chat,
+        home: ctx.cli_dir.join(chat.agent.key()),
+        prompt,
+    };
+    log::info!("chat {chat_id}: {} turn ({})", chat.agent.name(), if chat.session_id.is_some() { "resume" } else { "new session" });
+    let answer = match chat.agent {
+        AgentId::Claude => hosted(&turn, emit),
+        AgentId::Codex => one_shot(&turn, emit),
+    };
+    let (message, outcome) = assistant_message(ctx.store, answer);
     ctx.store.append(chat_id, &message)?;
-    let chat = ctx.store.update(chat_id, |c| apply_outcome(c, &execution.outcome))?;
-    if let Some(limits) = execution.outcome.limits.clone() {
-        if let Err(e) = ctx.store.save_limits(limits) {
-            log::warn!("could not save usage limits: {e}");
-        }
+    let chat = ctx.store.update(chat_id, |c| apply_outcome(c, &outcome))?;
+    if let Some(limits) = outcome.limits
+        && let Err(e) = ctx.store.save_limits(limits)
+    {
+        log::warn!("could not save usage limits: {e}");
     }
     log::info!("chat {chat_id} turn ended: {:?}", message.status);
     Ok(TurnResult {
@@ -204,6 +254,10 @@ pub fn send(ctx: &TurnContext<'_>, chat_id: &str, text: &str, emit: &mut dyn FnM
         message,
         limits: ctx.store.limits(),
     })
+}
+
+pub fn audit_file(store: &ChatStore, chat_id: &str) -> PathBuf {
+    store.dir().join(format!("{chat_id}{AUDIT_SUFFIX}"))
 }
 
 fn record_user_message(store: &ChatStore, chat_id: &str, prompt: &str) -> Result<(ChatSummary, ChatMessage), ChatRunError> {
@@ -219,171 +273,149 @@ fn record_user_message(store: &ChatStore, chat_id: &str, prompt: &str) -> Result
         text: prompt.to_owned(),
         status: MessageStatus::Complete,
         error: None,
+        items: Vec::new(),
     };
     let chat = store.append(chat_id, &message)?;
     Ok((chat, message))
 }
 
-/// One CLI invocation: which CLI, from where, with which tools and prompt.
-pub struct CliRun<'a> {
-    pub agent: AgentId,
-    /// Executable to run instead of the downloaded CLI (tests run a fake one).
-    pub bin: Option<&'a Path>,
-    /// The Procheck home of the CLI (`cli\claude`).
-    pub home: &'a Path,
-    pub cwd: &'a Path,
-    pub model: Option<&'a str>,
-    pub session: Option<&'a str>,
-    pub access: ToolAccess,
-    pub prompt: &'a str,
-    /// A chat turn that ends without any text is a failure; an agent run is judged by its exit status.
-    pub require_text: bool,
+fn one_shot(turn: &Turn<'_>, emit: &mut dyn FnMut(ChatEvent)) -> Answer {
+    let ctx = turn.ctx;
+    let model = turn.model();
+    let run = CliRun {
+        agent: turn.chat.agent,
+        bin: ctx.bin.as_deref(),
+        home: &turn.home,
+        cwd: &ctx.cwd,
+        model: model.as_deref(),
+        session: turn.chat.session_id.as_deref(),
+        access: ctx.access,
+        prompt: turn.prompt,
+        require_text: true,
+    };
+    let mut items = TurnItems::default();
+    let execution = oneshot::run_cli(&run, &mut |switch| ctx.runs.attach(&turn.chat.id, Stopper::Kill(switch)), &mut |signal| {
+        forward(&mut items, &signal, emit)
+    });
+    let items = items.finish(execution.killed);
+    Answer { execution, items }
 }
 
-/// How a CLI invocation ended.
-pub struct Execution {
-    pub outcome: TurnOutcome,
-    pub killed: bool,
-    pub failure: Option<TurnError>,
-}
-
-impl Execution {
-    fn failed(error: AgentError) -> Self {
-        Self {
-            outcome: TurnOutcome::default(),
-            killed: false,
-            failure: Some(turn_error(&error)),
-        }
+fn hosted(turn: &Turn<'_>, emit: &mut dyn FnMut(ChatEvent)) -> Answer {
+    let ctx = turn.ctx;
+    let chat_id = turn.chat.id.as_str();
+    let key = HostKey {
+        agent: turn.chat.agent,
+        model: turn.model(),
+        cwd: ctx.cwd.clone(),
+        access: ctx.access,
+    };
+    let host = ctx.hosts.acquire(chat_id, &key, || start_host(turn, &key));
+    let host = match host {
+        Ok(host) => host,
+        Err(e) => return failed(e),
+    };
+    ctx.runs.attach(chat_id, Stopper::Interrupt(Arc::clone(&host)));
+    if let Err(e) = host.prompt(turn.prompt) {
+        ctx.hosts.release(chat_id);
+        return failed(e);
     }
+    let answer = converse(turn, host.as_ref(), emit);
+    ctx.hosts.touch(chat_id);
+    answer
 }
 
-enum Parser {
-    Claude(claude::ClaudeTurn),
-    Codex(codex::CodexTurn),
+fn start_host(turn: &Turn<'_>, key: &HostKey) -> Result<Arc<dyn AgentHost>, AgentError> {
+    let config = HostConfig {
+        key,
+        bin: turn.ctx.bin.as_deref(),
+        home: &turn.home,
+        session: turn.chat.session_id.as_deref(),
+    };
+    Ok(Arc::new(ClaudeHost::start(&config)?))
 }
 
-impl Parser {
-    fn for_agent(agent: AgentId) -> Self {
-        match agent {
-            AgentId::Claude => Self::Claude(Default::default()),
-            AgentId::Codex => Self::Codex(Default::default()),
-        }
-    }
-
-    fn feed(&mut self, line: &str) -> Vec<Signal> {
-        let (signal, tools) = match self {
-            Self::Claude(turn) => (turn.feed(line), turn.take_tools()),
-            Self::Codex(turn) => (turn.feed(line), turn.take_tools()),
+fn converse(turn: &Turn<'_>, host: &dyn AgentHost, emit: &mut dyn FnMut(ChatEvent)) -> Answer {
+    let ctx = turn.ctx;
+    let chat_id = turn.chat.id.as_str();
+    let project_dir = (ctx.access == ToolAccess::ProjectFiles).then_some(ctx.cwd.as_path());
+    let scope = AskScope {
+        owner: chat_id,
+        project_dir,
+        audit_file: Some(audit_file(ctx.store, chat_id)),
+    };
+    let mut items = TurnItems::default();
+    loop {
+        let Some(event) = host.next_event(POLL) else {
+            if overdue(ctx.runs.stop_requested(chat_id)) {
+                log::warn!("chat {chat_id}: the agent did not stop in time, ending its session");
+                ctx.hosts.release(chat_id);
+                let outcome = TurnOutcome { text: items.text(), ..Default::default() };
+                return Answer { execution: stopped(outcome), items: items.finish(true) };
+            }
+            continue;
         };
-        signal.into_iter().chain(tools).collect()
-    }
-
-    fn finish(self, home: &Path) -> TurnOutcome {
-        match self {
-            Self::Claude(turn) => turn.finish(),
-            Self::Codex(turn) => {
-                let mut outcome = turn.finish();
-                codex::apply_rollout(&mut outcome, home);
-                outcome
+        match event {
+            HostEvent::Ready => {}
+            HostEvent::Stream(signal) => forward(&mut items, &signal, emit),
+            HostEvent::Ask(request) => {
+                let resolution = ctx.asks.resolve(&scope, &request, &mut |pending| emit(items.ask_opened(&request, pending).into()));
+                if let Some(change) = items.ask_resolved(&request, &resolution) {
+                    emit(change.into());
+                }
+                if let Err(e) = host.respond(&request, &resolution.verdict) {
+                    log::warn!("chat {chat_id}: {e}");
+                }
+            }
+            HostEvent::TurnEnded(outcome) => {
+                let was_stopped = ctx.runs.stop_requested(chat_id).is_some();
+                let execution = if was_stopped { stopped(outcome) } else { finished(outcome) };
+                return Answer { execution, items: items.finish(was_stopped) };
+            }
+            HostEvent::Exited { stderr } => {
+                ctx.hosts.release(chat_id);
+                let was_stopped = ctx.runs.stop_requested(chat_id).is_some();
+                let outcome = TurnOutcome { text: items.text(), ..Default::default() };
+                let execution = if was_stopped {
+                    stopped(outcome)
+                } else {
+                    let failure = oneshot::failure_of(&outcome, false, &stderr, true);
+                    Execution { outcome, killed: false, failure }
+                };
+                return Answer { execution, items: items.finish(was_stopped) };
             }
         }
     }
 }
 
-fn execute(ctx: &TurnContext<'_>, chat: &ChatSummary, home: &Path, prompt: &str, emit: &mut dyn FnMut(ChatEvent)) -> Execution {
-    let settings = ctx.settings(chat.agent);
-    let session = chat.session_id.as_deref();
-    log::info!("chat {}: {} turn ({})", chat.id, chat.agent.name(), if session.is_some() { "resume" } else { "new session" });
-    let run = CliRun {
-        agent: chat.agent,
-        bin: ctx.bin.as_deref(),
-        home,
-        cwd: &ctx.cwd,
-        model: chat.selected_model.as_deref().or(settings.model.as_deref()),
-        session,
-        access: ctx.access,
-        prompt,
-        require_text: true,
-    };
-    run_cli(&run, &mut |switch| ctx.runs.attach(&chat.id, switch), &mut |signal| match signal {
-        Signal::Session { id, model } => emit(ChatEvent::Started { session_id: id, model }),
-        Signal::Delta(text) => emit(ChatEvent::Delta { text }),
-        Signal::Tool { .. } => {}
-    })
-}
-
-/// Runs the CLI once, streaming what it does to `emit`. `attach` receives the kill switch as soon
-/// as the process runs, so the caller can stop it. Chats and artifact generation share this.
-pub fn run_cli(run: &CliRun<'_>, attach: &mut dyn FnMut(Arc<KillSwitch>), emit: &mut dyn FnMut(Signal)) -> Execution {
-    let bin = match run.bin.map(Path::to_owned).map_or_else(|| agents::require_binary(run.agent), Ok) {
-        Ok(bin) => bin,
-        Err(e) => return Execution::failed(e),
-    };
-    let launch = match agents::launch(run.agent, run.home, Some(run.cwd)) {
-        Ok(launch) => launch,
-        Err(e) => return Execution::failed(e),
-    };
-    let args = match run.agent {
-        AgentId::Claude => claude::args(run.model, run.session, run.access, run.cwd),
-        AgentId::Codex => codex::args(run.model, run.session, run.access),
-    };
-    let child = match process::spawn_streaming(&bin, &args, &launch, run.prompt) {
-        Ok(child) => child,
-        Err(e) => return Execution::failed(e.into()),
-    };
-    attach(child.kill_switch());
-    stream(child, run, emit)
-}
-
-fn stream(mut child: StreamingChild, run: &CliRun<'_>, emit: &mut dyn FnMut(Signal)) -> Execution {
-    let mut parser = Parser::for_agent(run.agent);
-    while let Some(line) = child.next_line() {
-        parser.feed(&line).into_iter().for_each(&mut *emit);
+fn forward(items: &mut TurnItems, signal: &Signal, emit: &mut dyn FnMut(ChatEvent)) {
+    if let Signal::Session { id, model } = signal {
+        emit(ChatEvent::Started { session_id: id.clone(), model: model.clone() });
     }
-    let end = child.finish();
-    let outcome = parser.finish(run.home);
-    let (killed, failure) = match end {
-        Err(e) => (false, Some(turn_error(&e.into()))),
-        Ok(end) if end.killed => (true, None),
-        Ok(end) => (false, failure_of(&outcome, end.status.success(), &end.stderr, run.require_text)),
-    };
-    Execution { outcome, killed, failure }
-}
-
-fn failure_of(outcome: &TurnOutcome, success: bool, stderr: &str, require_text: bool) -> Option<TurnError> {
-    if let Some(error) = &outcome.error {
-        return Some(classify(error));
-    }
-    if success && (!require_text || !outcome.text.trim().is_empty()) {
-        return None;
-    }
-    let reason = stderr
-        .lines()
-        .rev()
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .map(str::to_owned)
-        .unwrap_or_else(|| "the CLI returned no answer".into());
-    Some(classify(&reason))
-}
-
-fn classify(reason: &str) -> TurnError {
-    let error = if agents::looks_signed_out(reason) {
-        AgentError::SignedOut
-    } else {
-        AgentError::Failed(reason.to_owned())
-    };
-    turn_error(&error)
-}
-
-fn turn_error(error: &AgentError) -> TurnError {
-    TurnError {
-        code: error.code().to_owned(),
-        message: error.to_string(),
+    if let Some(change) = items.apply(signal) {
+        emit(change.into());
     }
 }
 
-fn assistant_message(store: &ChatStore, execution: &Execution) -> ChatMessage {
+fn overdue(requested: Option<Instant>) -> bool {
+    requested.is_some_and(|at| at.elapsed() >= INTERRUPT_GRACE)
+}
+
+fn finished(outcome: TurnOutcome) -> Execution {
+    let failure = oneshot::failure_of(&outcome, true, "", true);
+    Execution { outcome, killed: false, failure }
+}
+
+fn stopped(outcome: TurnOutcome) -> Execution {
+    Execution { outcome, killed: true, failure: None }
+}
+
+fn failed(error: AgentError) -> Answer {
+    Answer { execution: Execution::failed(error), items: Vec::new() }
+}
+
+fn assistant_message(store: &ChatStore, answer: Answer) -> (ChatMessage, TurnOutcome) {
+    let Answer { execution, items } = answer;
     let status = if execution.killed {
         MessageStatus::Stopped
     } else if execution.failure.is_some() {
@@ -391,14 +423,20 @@ fn assistant_message(store: &ChatStore, execution: &Execution) -> ChatMessage {
     } else {
         MessageStatus::Complete
     };
-    ChatMessage {
+    let message = ChatMessage {
         id: store.new_message_id(),
         role: Role::Assistant,
         at: now(),
         text: execution.outcome.text.clone(),
         status,
-        error: execution.failure.clone(),
-    }
+        error: execution.failure,
+        items: kept(items),
+    };
+    (message, execution.outcome)
+}
+
+fn kept(items: Vec<ChatItem>) -> Vec<ChatItem> {
+    if items.iter().any(|i| !matches!(i, ChatItem::Text { .. })) { items } else { Vec::new() }
 }
 
 fn apply_outcome(chat: &mut ChatSummary, outcome: &TurnOutcome) {
@@ -420,13 +458,53 @@ fn apply_outcome(chat: &mut ChatSummary, outcome: &TurnOutcome) {
 #[cfg(all(test, windows))]
 mod tests {
     use std::fs;
+    use std::thread;
 
     use super::*;
+    use crate::agents::asks::AskAnswer;
+    use crate::features::chats::{AskStatus, ToolStatus};
+
+    const INIT: &str = r#"{"type":"control_response","response":{"subtype":"success","request_id":"init","response":{}}}"#;
+
+    const ANSWER: &str = concat!(
+        r#"{"type":"system","subtype":"init","session_id":"ses-9","model":"claude-haiku-5-5"}"#, "\r\n",
+        r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hi"}}}"#, "\r\n",
+        r#"{"type":"result","is_error":false,"session_id":"ses-9","result":"Hi","usage":{"input_tokens":5,"cache_read_input_tokens":10,"output_tokens":2},"modelUsage":{"claude-haiku-5-5":{"contextWindow":200000}}}"#, "\r\n",
+    );
+
+    const ASK: &str = concat!(
+        r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu-1","name":"Bash","input":{"command":"pnpm test"}}]}}"#, "\r\n",
+        r#"{"type":"control_request","request_id":"perm-1","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"tu-1","input":{"command":"pnpm test"}}}"#, "\r\n",
+    );
+
+    const AFTER_ASK: &str = concat!(
+        r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu-1","content":"2 passed","is_error":false}]}}"#, "\r\n",
+        r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Tests pass."}}}"#, "\r\n",
+        r#"{"type":"result","is_error":false,"session_id":"ses-9","result":"Tests pass."}"#, "\r\n",
+    );
+
+    const FAKE_HOST: &str = r#"
+$dir = Split-Path -Parent $MyInvocation.MyCommand.Path
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+function Send-Lines($name) { foreach ($line in [IO.File]::ReadAllLines("$dir\$name")) { [Console]::Out.WriteLine($line) }; [Console]::Out.Flush() }
+function Save($name, $text) { [IO.File]::WriteAllText("$dir\$name", $text) }
+Save 'claude.args' ($args -join ' ')
+Send-Lines 'claude.init.jsonl'
+$init = [Console]::In.ReadLine()
+Save 'claude.stdin' ([Console]::In.ReadLine())
+if (Test-Path "$dir\claude.ask.jsonl") {
+    Send-Lines 'claude.ask.jsonl'
+    Save 'claude.verdict' ([Console]::In.ReadLine())
+}
+Send-Lines 'claude.jsonl'
+"#;
 
     struct Fixture {
         dir: PathBuf,
         store: ChatStore,
         runs: ChatRuns,
+        hosts: HostRegistry,
+        asks: AskBroker,
     }
 
     impl Fixture {
@@ -435,13 +513,31 @@ mod tests {
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(dir.join("scratch")).unwrap();
             let store = ChatStore::open(dir.join("chats")).unwrap();
-            Self { dir, store, runs: ChatRuns::default() }
+            Self {
+                dir,
+                store,
+                runs: ChatRuns::default(),
+                hosts: HostRegistry::default(),
+                asks: AskBroker::default(),
+            }
         }
 
-        fn fake_cli(&self, name: &str, stdout: &str, exit: i32) -> String {
+        fn fake_host(&self, answer: &str, ask: Option<&str>) -> String {
+            fs::write(self.dir.join("claude.init.jsonl"), format!("{INIT}\r\n")).unwrap();
+            fs::write(self.dir.join("claude.jsonl"), answer).unwrap();
+            if let Some(ask) = ask {
+                fs::write(self.dir.join("claude.ask.jsonl"), ask).unwrap();
+            }
+            fs::write(self.dir.join("claude.ps1"), FAKE_HOST).unwrap();
+            let script = self.dir.join("claude.cmd");
+            fs::write(&script, "@powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"%~dp0claude.ps1\" %*\r\n").unwrap();
+            script.display().to_string()
+        }
+
+        fn fake_oneshot(&self, name: &str, stdout: &str) -> String {
             fs::write(self.dir.join(format!("{name}.jsonl")), stdout).unwrap();
             let script = self.dir.join(format!("{name}.cmd"));
-            fs::write(&script, format!("@echo off\r\necho %* > \"%~dp0{name}.args\"\r\nmore > \"%~dp0{name}.stdin\"\r\ntype \"%~dp0{name}.jsonl\"\r\nexit /b {exit}\r\n")).unwrap();
+            fs::write(&script, format!("@echo off\r\necho %* > \"%~dp0{name}.args\"\r\nmore > \"%~dp0{name}.stdin\"\r\ntype \"%~dp0{name}.jsonl\"\r\n")).unwrap();
             script.display().to_string()
         }
 
@@ -449,6 +545,8 @@ mod tests {
             TurnContext {
                 store: &self.store,
                 runs: &self.runs,
+                hosts: &self.hosts,
+                asks: &self.asks,
                 claude: AgentSettings::default(),
                 codex: AgentSettings::default(),
                 cli_dir: self.dir.join("cli"),
@@ -457,24 +555,23 @@ mod tests {
                 bin: bin.map(PathBuf::from),
             }
         }
+
+        fn read(&self, name: &str) -> String {
+            fs::read_to_string(self.dir.join(name)).unwrap()
+        }
     }
 
     impl Drop for Fixture {
         fn drop(&mut self) {
+            self.hosts.stop_all();
             let _ = fs::remove_dir_all(&self.dir);
         }
     }
 
-    const ANSWER: &str = concat!(
-        r#"{"type":"system","subtype":"init","session_id":"ses-9","model":"claude-haiku-5-5"}"#, "\r\n",
-        r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hi"}}}"#, "\r\n",
-        r#"{"type":"result","is_error":false,"session_id":"ses-9","result":"Hi","usage":{"input_tokens":5,"cache_read_input_tokens":10,"output_tokens":2},"modelUsage":{"claude-haiku-5-5":{"contextWindow":200000}}}"#, "\r\n",
-    );
-
     #[test]
-    fn a_turn_records_both_messages_and_the_session() {
+    fn a_hosted_turn_records_both_messages_and_the_session() {
         let fx = Fixture::new("ok");
-        let bin = fx.fake_cli("claude", ANSWER, 0);
+        let bin = fx.fake_host(ANSWER, None);
         let chat = fx.store.create(AgentId::Claude, None, None).unwrap();
         let mut events = Vec::new();
 
@@ -482,48 +579,65 @@ mod tests {
 
         assert_eq!(result.message.text, "Hi");
         assert_eq!(result.message.status, MessageStatus::Complete);
+        assert!(result.message.items.is_empty());
         assert_eq!(result.chat.title, "Hello there");
         assert_eq!(result.chat.session_id.as_deref(), Some("ses-9"));
-        assert_eq!(result.chat.message_count, 2);
         assert_eq!(result.chat.usage.context.as_ref().and_then(|c| c.window), Some(200_000));
         assert!(matches!(events[0], ChatEvent::UserMessage { .. }));
         assert!(matches!(&events[1], ChatEvent::Started { session_id, .. } if session_id == "ses-9"));
-        assert!(matches!(&events[2], ChatEvent::Delta { text } if text == "Hi"));
-        assert_eq!(fs::read_to_string(fx.dir.join("claude.stdin")).unwrap().trim(), "Hello there\r\nsecond line");
-        assert_eq!(fx.store.messages(&chat.id).unwrap().len(), 2);
+        assert!(matches!(&events[2], ChatEvent::Item { index: 0, item: ChatItem::Text { text } } if text == "Hi"));
+        let prompt: serde_json::Value = serde_json::from_str(fx.read("claude.stdin").trim()).unwrap();
+        assert_eq!(prompt["message"]["content"], "Hello there\nsecond line");
+        assert!(fx.read("claude.args").contains("--permission-prompt-tool stdio"));
         assert!(fx.runs.running().is_empty());
     }
 
     #[test]
-    fn the_chat_model_wins_over_the_settings_model() {
+    fn a_new_model_starts_a_new_session_that_resumes_the_chat() {
         let fx = Fixture::new("model");
-        let bin = fx.fake_cli("claude", ANSWER, 0);
+        let bin = fx.fake_host(ANSWER, None);
         let mut ctx = fx.context(Some(bin));
         ctx.claude.model = Some("sonnet".into());
         let chat = fx.store.create(AgentId::Claude, Some("haiku".into()), None).unwrap();
 
         send(&ctx, &chat.id, "hi", &mut |_| {}).unwrap();
-        let args = fs::read_to_string(fx.dir.join("claude.args")).unwrap();
-        assert!(args.contains("--model haiku"), "{args}");
+        assert!(fx.read("claude.args").contains("--model haiku"));
 
         fx.store.update(&chat.id, |c| c.selected_model = None).unwrap();
         send(&ctx, &chat.id, "again", &mut |_| {}).unwrap();
-        let args = fs::read_to_string(fx.dir.join("claude.args")).unwrap();
+        let args = fx.read("claude.args");
         assert!(args.contains("--model sonnet") && args.contains("--resume ses-9"), "{args}");
     }
 
     #[test]
-    fn project_access_lets_the_cli_edit_files() {
-        let fx = Fixture::new("project");
-        let bin = fx.fake_cli("claude", ANSWER, 0);
+    fn a_command_waits_for_the_user_and_its_answer_reaches_the_cli() {
+        let fx = Fixture::new("ask");
+        let bin = fx.fake_host(AFTER_ASK, Some(ASK));
         let mut ctx = fx.context(Some(bin));
         ctx.access = ToolAccess::ProjectFiles;
         let chat = fx.store.create(AgentId::Claude, None, Some("p1".into())).unwrap();
+        let mut events = Vec::new();
 
-        send(&ctx, &chat.id, "fix the typo", &mut |_| {}).unwrap();
+        let result = thread::scope(|scope| {
+            scope.spawn(|| {
+                while fx.asks.pending(&chat.id).is_empty() {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                let id = fx.asks.pending(&chat.id).remove(0);
+                assert!(fx.asks.answer(&chat.id, &id, AskAnswer::AllowForChat));
+            });
+            send(&ctx, &chat.id, "run the tests", &mut |e| events.push(e)).unwrap()
+        });
 
-        let args = fs::read_to_string(fx.dir.join("claude.args")).unwrap();
-        assert!(args.contains("--permission-mode acceptEdits"), "{args}");
+        let verdict: serde_json::Value = serde_json::from_str(fx.read("claude.verdict").trim()).unwrap();
+        assert_eq!(verdict["response"]["request_id"], "perm-1");
+        assert_eq!(verdict["response"]["response"]["behavior"], "allow");
+        assert!(events.iter().any(|e| matches!(e, ChatEvent::Item { item: ChatItem::Tool { ask: Some(a), .. }, .. } if a.status == AskStatus::Pending)));
+        let ChatItem::Tool { status, ask, output, .. } = &result.message.items[0] else { panic!("a tool") };
+        assert_eq!((*status, ask.as_ref().map(|a| a.status)), (ToolStatus::Done, Some(AskStatus::AllowedForChat)));
+        assert_eq!(output.as_deref(), Some("2 passed"));
+        assert_eq!(result.message.text, "Tests pass.");
+        assert!(fx.read(&format!("chats/{}.asks.jsonl", chat.id)).contains("\"decidedBy\":\"user\""));
     }
 
     #[test]
@@ -541,7 +655,7 @@ mod tests {
     #[test]
     fn a_failed_turn_keeps_the_previous_session() {
         let fx = Fixture::new("failed");
-        let bin = fx.fake_cli("claude", r#"{"type":"result","is_error":true,"result":"Not logged in · Please run /login"}"#, 1);
+        let bin = fx.fake_host(r#"{"type":"result","is_error":true,"result":"Not logged in · Please run /login"}"#, None);
         let chat = fx.store.create(AgentId::Claude, None, None).unwrap();
         fx.store.update(&chat.id, |c| c.session_id = Some("old".into())).unwrap();
 
@@ -549,6 +663,25 @@ mod tests {
 
         assert_eq!(result.message.error.unwrap().code, "signedOut");
         assert_eq!(result.chat.session_id.as_deref(), Some("old"));
+        assert!(fx.read("claude.args").contains("--resume old"));
+    }
+
+    #[test]
+    fn codex_chats_run_the_cli_once_per_turn() {
+        let fx = Fixture::new("codex");
+        let answer = concat!(
+            r#"{"type":"thread.started","thread_id":"t-1"}"#, "\r\n",
+            r#"{"type":"item.completed","item":{"id":"i1","type":"agent_message","text":"Hello"}}"#, "\r\n",
+            r#"{"type":"turn.completed","usage":{"input_tokens":3,"output_tokens":1}}"#, "\r\n",
+        );
+        let bin = fx.fake_oneshot("codex", answer);
+        let chat = fx.store.create(AgentId::Codex, None, None).unwrap();
+
+        let result = send(&fx.context(Some(bin)), &chat.id, "hi", &mut |_| {}).unwrap();
+
+        assert_eq!(result.message.text, "Hello");
+        assert_eq!(result.chat.session_id.as_deref(), Some("t-1"));
+        assert!(fx.read("codex.args").starts_with("exec"));
     }
 
     #[test]

@@ -2,7 +2,7 @@
 use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead, BufReader, Lines, Read, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -253,6 +253,63 @@ where
     })
 }
 
+pub struct Session {
+    pub stdin: ChildStdin,
+    pub stdout: Lines<BufReader<ChildStdout>>,
+    pub exit: SessionExit,
+}
+
+pub struct SessionExit {
+    child: Child,
+    stderr: thread::JoinHandle<String>,
+    switch: Arc<KillSwitch>,
+}
+
+impl SessionExit {
+    pub fn kill_switch(&self) -> Arc<KillSwitch> {
+        Arc::clone(&self.switch)
+    }
+
+    pub fn finish(mut self) -> Result<StreamEnd, RunError> {
+        let status = self.child.wait().map_err(RunError::Io)?;
+        Ok(StreamEnd {
+            status,
+            stderr: self.stderr.join().unwrap_or_default(),
+            killed: self.switch.was_killed(),
+        })
+    }
+}
+
+/// Starts `program` hidden with stdin left open, for programs that take one message per line
+/// for as long as they run.
+pub fn spawn_session<I, S>(program: &Path, args: I, launch: &Launch<'_>) -> Result<Session, RunError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    let mut command = base_command(program, args, launch);
+    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = command.spawn().map_err(RunError::Spawn)?;
+    let missing = || RunError::Io(io::Error::other("stdio is not captured"));
+    let stdin = child.stdin.take().ok_or_else(missing)?;
+    let stdout = child.stdout.take().ok_or_else(missing)?;
+    let stderr = drain(child.stderr.take());
+    let switch = Arc::new(KillSwitch {
+        pid: child.id(),
+        killed: AtomicBool::new(false),
+    });
+    Ok(Session {
+        stdin,
+        stdout: BufReader::new(stdout).lines(),
+        exit: SessionExit { child, stderr, switch },
+    })
+}
+
 fn feed<W: Write + Send + 'static>(pipe: Option<W>, input: String) -> thread::JoinHandle<()> {
     thread::spawn(move || {
         if let Some(mut pipe) = pipe {
@@ -361,6 +418,24 @@ mod tests {
         let end = child.finish().unwrap();
         assert!(end.killed);
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_session_takes_several_lines_on_stdin() {
+        let shell = find_on_path("powershell").expect("powershell.exe on PATH");
+        let script = "$a = [Console]::In.ReadLine(); $b = [Console]::In.ReadLine(); [Console]::Out.WriteLine($a + '-' + $b)";
+        let mut session = spawn_session(&shell, ["-NoProfile", "-NonInteractive", "-Command", script], &Launch::default()).unwrap();
+        session.stdin.write_all(b"one
+").unwrap();
+        session.stdin.flush().unwrap();
+        session.stdin.write_all(b"two
+").unwrap();
+        session.stdin.flush().unwrap();
+        let first = session.stdout.next().unwrap().unwrap();
+        drop(session.stdin);
+        assert!(session.exit.finish().unwrap().status.success());
+        assert_eq!(first.trim(), "one-two");
     }
 
     #[test]

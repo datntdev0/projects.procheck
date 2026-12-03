@@ -13,9 +13,9 @@ import { I18nService } from '@shared/i18n/i18n.service';
 import type { TranslationKey } from '@shared/i18n/locales/en';
 import { TranslatePipe } from '@shared/i18n/translate.pipe';
 
-import { dayLabel } from './chat-format';
+import { dayLabel } from '@components/chats/chat-format';
 import { ScopeAvatarComponent } from './chat-scope-picker.component';
-import { reportChatError } from './chat-thread';
+import { reportChatError } from '@components/chats/chat-thread';
 
 interface HistoryGroup {
   id: ChatGroup;

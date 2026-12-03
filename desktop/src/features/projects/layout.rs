@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use crate::features::agents::AgentId;
+use crate::agents::AgentId;
 
 const MANIFEST_FILE: &str = "procheck.json";
 const SOURCES_DIR: &str = "sources";

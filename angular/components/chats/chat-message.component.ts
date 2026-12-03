@@ -13,11 +13,12 @@ import { I18nService } from '@shared/i18n/i18n.service';
 import { TranslatePipe } from '@shared/i18n/translate.pipe';
 
 import { clock, errorText } from './chat-format';
+import { ChatItemsComponent } from './chat-items.component';
 import { MarkdownComponent } from './markdown.component';
 
 @Component({
   selector: 'pc-chat-message',
-  imports: [RouterLink, AvatarComponent, ButtonComponent, IconComponent, TooltipDirective, TranslatePipe, MarkdownComponent],
+  imports: [RouterLink, AvatarComponent, ButtonComponent, IconComponent, TooltipDirective, TranslatePipe, MarkdownComponent, ChatItemsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'm', '[class.user]': "message().role === 'user'", '[attr.data-testid]': "'chat-message-' + message().role" },
   template: `
@@ -32,7 +33,9 @@ import { MarkdownComponent } from './markdown.component';
         <div class="m-meta">
           <b>{{ 'ch.assistant' | t }}</b><span class="cli-b" [class.codex]="agent() === 'codex'">{{ agentLabel() }}</span><span>{{ time() }}</span>
         </div>
-        @if (message().text) {
+        @if (message().items?.length) {
+          <pc-chat-items [items]="message().items ?? []" />
+        } @else if (message().text) {
           <pc-markdown [source]="message().text" />
         }
         @if (message().status === 'stopped') {

@@ -15,7 +15,7 @@ use super::edit::{self, EditError};
 use super::layout::ProjectDirectories;
 use super::registry::ProjectRegistry;
 use super::{ProjectManifest, ProjectSettings};
-use crate::features::agents::AgentError;
+use crate::agents::AgentError;
 use crate::infra::storage::{StorageError, json_file};
 use history::HistoryError;
 

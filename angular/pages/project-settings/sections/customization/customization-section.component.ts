@@ -7,7 +7,7 @@ import { InputDirective } from '@components/form/input.directive';
 import { EmptyStateComponent } from '@components/empty-state/empty-state.component';
 import { IconComponent } from '@components/icon/icon.component';
 import { ToastService } from '@components/toast/toast.service';
-import { MarkdownComponent } from '@pages/chats/markdown.component';
+import { MarkdownComponent } from '@components/chats/markdown.component';
 import { I18nService } from '@shared/i18n/i18n.service';
 import type { TranslationKey } from '@shared/i18n/locales/en';
 import { TranslatePipe } from '@shared/i18n/translate.pipe';

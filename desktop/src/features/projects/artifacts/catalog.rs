@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::history::{self, ArtifactLog};
 use super::{ArtifactsError, INITIAL_DIR};
-use crate::features::agents::AgentId;
+use crate::agents::AgentId;
 use crate::features::projects::DocumentLanguage;
 use crate::features::projects::customization::PhaseCustomization;
 use crate::features::projects::layout::ProjectDirectories;

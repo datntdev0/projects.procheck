@@ -1,6 +1,11 @@
-use log::LevelFilter;
-use tauri::Manager;
+use std::thread;
+use std::time::Duration;
 
+use log::LevelFilter;
+use tauri::{AppHandle, Manager, RunEvent};
+
+use crate::agents::asks::AskBroker;
+use crate::agents::registry::HostRegistry;
 use crate::commands;
 use crate::container::AppDirectories;
 use crate::features::chats::runner::ChatRuns;
@@ -41,6 +46,7 @@ pub fn run() {
             commands::chats::chats_delete,
             commands::chats::chats_stop,
             commands::chats::chats_send,
+            commands::chats::chats_answer,
             commands::customization::projects_customization_get,
             commands::customization::projects_customization_save,
             commands::customization::projects_template_read,
@@ -108,9 +114,41 @@ pub fn run() {
             app.manage(chats);
             app.manage(projects);
             app.manage(ChatRuns::default());
+            app.manage(HostRegistry::default());
+            app.manage(AskBroker::default());
             app.manage(GenerationRuns::default());
+            start_idle_reaper(app.handle().clone());
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Procheck");
+        .build(tauri::generate_context!())
+        .expect("error while building Procheck")
+        .run(on_event);
+}
+
+const IDLE_CHECK: Duration = Duration::from_secs(60);
+const MAX_IDLE: Duration = Duration::from_secs(15 * 60);
+
+fn on_event(app: &AppHandle, event: RunEvent) {
+    if let RunEvent::Exit = event {
+        let hosts = app.state::<HostRegistry>();
+        log::info!("stopping {} agent session(s)", hosts.count());
+        hosts.stop_all();
+    }
+}
+
+fn start_idle_reaper(app: AppHandle) {
+    thread::spawn(move || {
+        loop {
+            thread::sleep(IDLE_CHECK);
+            reap_idle(&app);
+        }
+    });
+}
+
+fn reap_idle(app: &AppHandle) {
+    let busy = app.state::<ChatRuns>().running();
+    let stopped = app.state::<HostRegistry>().reap_idle(MAX_IDLE, &busy);
+    if stopped > 0 {
+        log::info!("stopped {stopped} idle agent session(s)");
+    }
 }

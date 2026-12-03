@@ -14,7 +14,7 @@ import { I18nService } from '@shared/i18n/i18n.service';
 import type { TranslationKey } from '@shared/i18n/locales/en';
 import { TranslatePipe } from '@shared/i18n/translate.pipe';
 
-import { clock, compactNumber, dateTimeLabel, timeLeft } from './chat-format';
+import { clock, compactNumber, dateTimeLabel, timeLeft } from '@components/chats/chat-format';
 
 const RING_RADIUS = 7;
 const RING_LENGTH = 2 * Math.PI * RING_RADIUS;

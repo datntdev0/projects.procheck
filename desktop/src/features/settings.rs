@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use log::LevelFilter;
 use serde::{Deserialize, Serialize};
 
-use crate::features::agents::AgentId;
+use crate::agents::AgentId;
 use crate::infra::storage::{StorageError, json_file};
 
 /// Current layout of `settings.json`.

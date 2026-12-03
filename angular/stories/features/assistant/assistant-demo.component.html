@@ -1,0 +1,77 @@
+<div class="assistant as-frame">
+  <div class="assistant-inner">
+    <header class="as-header">
+      <pc-avatar [ai]="true" />
+      <div class="grow" style="min-width: 0">
+        <div class="as-title">Assistant</div>
+        <div class="as-sub" data-testid="assistant-status">
+          <pc-status-dot [tone]="stateTone()" style="width: 6px; height: 6px" />
+          {{ agentName() }} · {{ stateLabel() }}
+          <span class="mono truncate">· {{ scenario().model }}</span>
+        </div>
+      </div>
+      <button pcButton variant="ghost" size="sm" [iconOnly]="true" aria-label="Replay" title="Replay" (click)="restart()">
+        <pc-icon name="rotate-ccw" />
+      </button>
+    </header>
+
+    <div class="as-context">
+      <span class="ctx-chip"><pc-icon [name]="scenario().scope ? 'folder' : 'message-circle'" />{{ scenario().scope ?? 'No project' }}</span>
+      <span class="as-chat truncate">{{ scenario().title }}</span>
+    </div>
+
+    <div #messageList class="as-messages" role="log" aria-live="polite">
+      @for (turn of turns(); track turn.id) {
+        @if (turn.role === 'user') {
+          <pc-chat-message [message]="turn.message" [agent]="scenario().agent" />
+        } @else if (turn.message; as answer) {
+          <pc-chat-message [message]="answer" [agent]="scenario().agent" />
+        } @else {
+          <div class="m">
+            <pc-avatar [ai]="true" />
+            <div class="m-body">
+              <div class="m-meta">
+                <b>Assistant</b><span class="cli-b" [class.codex]="scenario().agent === 'codex'">{{ agentName() }}</span>
+              </div>
+              @if (turn.items.length) {
+                <pc-chat-items [items]="turn.items" [live]="true" (answered)="answer($event)" />
+              } @else {
+                <div class="typing" aria-label="Thinking"><i></i><i></i><i></i></div>
+              }
+            </div>
+          </div>
+        }
+      }
+    </div>
+
+    <div class="as-cmp">
+      <div class="cmp-block">
+        <div class="cmp">
+          <textarea
+            rows="1"
+            placeholder="Message the assistant…"
+            aria-label="Message"
+            [value]="draft()"
+            (input)="draft.set($any($event.target).value)"
+            (keydown)="onKeydown($event)"
+          ></textarea>
+          <div class="cmp-bar">
+            <span class="grow"></span>
+            <span class="pill"><pc-status-dot tone="success" style="width: 6px; height: 6px" />{{ agentName() }}</span>
+            <span class="pill"><span class="mono" style="font-size: 11px">{{ scenario().model }}</span></span>
+            @if (liveTurn()) {
+              <button type="button" class="sendb stop" aria-label="Interrupt" title="Interrupt (Esc)" (click)="interrupt()">
+                <pc-icon name="square" />
+              </button>
+            } @else {
+              <button type="button" class="sendb" aria-label="Send" [disabled]="!canSend()" (click)="send()">
+                <pc-icon name="arrow-up" />
+              </button>
+            }
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="as-footnote">One {{ agentName() }} session per chat · asks before running commands</div>
+  </div>
+</div>

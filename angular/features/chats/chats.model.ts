@@ -1,3 +1,4 @@
+import type { Answers, AskState, AskStatus, Question } from '@features/asks/asks.model';
 import type { AgentId } from '@features/settings/app-settings.model';
 
 /** Mirrors `ChatSummary` in desktop/src/features/chats.rs. */
@@ -41,7 +42,37 @@ export interface ChatMessage {
   text: string;
   status: MessageStatus;
   error?: TurnError;
+  items?: ChatItem[];
 }
+
+export type ToolStatus = 'running' | 'done' | 'failed' | 'denied';
+
+export interface TextItem {
+  type: 'text';
+  text: string;
+}
+
+export interface ToolItem {
+  type: 'tool';
+  id: string | null;
+  name: string;
+  target: string | null;
+  status: ToolStatus;
+  output?: string;
+  note?: string;
+  ask?: AskState;
+}
+
+export interface QuestionItem {
+  type: 'question';
+  askId: string;
+  questions: Question[];
+  status: AskStatus;
+  answers?: Answers;
+}
+
+/** Mirrors `ChatItem` in desktop/src/features/chats.rs. */
+export type ChatItem = TextItem | ToolItem | QuestionItem;
 
 export interface ContextUsage {
   cacheRead: number;
@@ -90,7 +121,8 @@ export interface ChatsOverview {
 export type ChatEvent =
   | { type: 'userMessage'; chat: ChatSummary; message: ChatMessage }
   | { type: 'started'; sessionId: string; model: string | null }
-  | { type: 'delta'; text: string };
+  | { type: 'delta'; index: number; text: string }
+  | { type: 'item'; index: number; item: ChatItem };
 
 export interface TurnResult {
   chat: ChatSummary;
@@ -100,8 +132,20 @@ export interface TurnResult {
 
 /** Answer being streamed for one chat. */
 export interface LiveTurn {
-  text: string;
+  items: ChatItem[];
   model: string | null;
+}
+
+export function withDelta(items: ChatItem[], index: number, text: string): ChatItem[] {
+  const current = items[index];
+  const next = current?.type === 'text' ? { ...current, text: current.text + text } : { type: 'text' as const, text };
+  return withItem(items, index, next);
+}
+
+export function withItem(items: ChatItem[], index: number, item: ChatItem): ChatItem[] {
+  const next = [...items];
+  next[index] = item;
+  return next;
 }
 
 export type ChatGroup = 'pinned' | 'today' | 'yesterday' | 'week' | 'older';

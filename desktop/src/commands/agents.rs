@@ -4,7 +4,7 @@ use tauri::State;
 
 use super::{CommandError, CommandResult, blocking};
 use crate::container::AppDirectories;
-use crate::features::agents::{self, AgentError, AgentId, AgentStatus, TestResult};
+use crate::agents::{self, AgentError, AgentId, AgentStatus, TestResult};
 
 impl From<AgentError> for CommandError {
     fn from(e: AgentError) -> Self {

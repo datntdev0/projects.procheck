@@ -1,0 +1,24 @@
+// Parts of an agent's answer: text, tool calls and their output (components/chats).
+pc-chat-items { display: block; }
+pc-chat-items > pc-markdown + pc-markdown,
+pc-chat-items > pc-chat-tool-row + pc-markdown,
+pc-chat-items > pc-question-card + pc-markdown { margin-top: 8px; }
+pc-chat-tool-row { display: block; }
+
+.tool-row { margin-top: 6px; border-radius: var(--radius-sm); background: var(--bg-surface-2); border: 1px solid var(--border-subtle); font-size: var(--text-xs); }
+pc-chat-tool-row + pc-chat-tool-row .tool-row { margin-top: 4px; }
+.tool-row summary { display: flex; align-items: center; gap: 6px; padding: 5px 8px; cursor: pointer; list-style: none; color: var(--fg-muted); min-width: 0; }
+.tool-row summary::-webkit-details-marker { display: none; }
+.tool-row summary:hover { color: var(--fg-default); }
+.tool-row summary b { font-weight: var(--weight-semibold); color: var(--fg-default); }
+.tool-row summary code { flex: 1; min-width: 0; font-size: 11px; background: none; padding: 0; color: var(--fg-subtle); }
+.tool-row.is-running summary b { color: var(--brand-fg); }
+.tool-row.is-off { opacity: .7; }
+.tool-ok { color: var(--success-fg); flex-shrink: 0; }
+.tool-x { color: var(--danger-fg); flex-shrink: 0; }
+.tool-spin { width: 11px; height: 11px; border-width: 1.5px; flex-shrink: 0; }
+.tool-note { display: flex; align-items: center; gap: 5px; padding: 0 8px 6px 27px; font-size: var(--text-2xs); color: var(--fg-faint); }
+.tool-out { margin: 0 8px 8px; padding: 6px 8px; border-radius: var(--radius-xs); background: var(--code-bg); border: 1px solid var(--border-subtle); font-family: var(--font-mono); font-size: 11px; line-height: 1.55; overflow-x: auto; max-height: 240px; overflow-y: auto; }
+.tool-out span { display: block; white-space: pre; min-height: 1.55em; }
+.tool-out .ln-add { color: var(--success-fg); background: color-mix(in srgb, var(--success) 10%, transparent); }
+.tool-out .ln-del { color: var(--danger-fg); background: color-mix(in srgb, var(--danger) 10%, transparent); }

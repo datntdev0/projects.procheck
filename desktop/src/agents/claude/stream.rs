@@ -2,68 +2,19 @@
 //! `system/init` (session, model) · `stream_event` text deltas · `assistant` (whole message) ·
 //! `rate_limit_event` (5-hour / weekly utilization, a 0–1 fraction) · `result` (usage, context window, cost).
 use std::collections::HashSet;
-use std::path::Path;
 
 use serde_json::Value;
 
-use super::runner::{Signal, TurnOutcome};
-use super::{ContextUsage, LimitKind, LimitWindow, TokenTotals, ToolAccess, UsageLimits, from_epoch_seconds, now};
-use crate::features::agents::AgentId;
+use crate::agents::cli::AgentId;
+use crate::agents::events::{Signal, ToolCall, TurnOutcome};
+use crate::agents::usage::{ContextUsage, LimitKind, LimitWindow, TokenTotals, UsageLimits, from_epoch_seconds, now};
 
-const PROJECT_TOOLS: &str = "Read,Edit,Write,Glob,Grep,Bash";
-/// Tools of an artifact agent: no web. Bash lets it read formats `Read` cannot open (Excel, Word,
-/// PowerPoint, archives); `Write` and `Edit` are limited by the path rules below, and changes Bash
-/// makes outside the write folder are reported after the run.
-const AGENT_TOOLS: &str = "Read,Glob,Grep,Write,Edit,Bash";
 /// Tool inputs that name what the tool works on, in order of preference.
 const TOOL_TARGETS: [&str; 4] = ["file_path", "path", "pattern", "command"];
-const BLOCK_SEPARATOR: &str = "\n\n";
+const BLOCK_SEPARATOR: &str = "
 
-pub fn args(model: Option<&str>, session_id: Option<&str>, access: ToolAccess, cwd: &Path) -> Vec<String> {
-    let mut args: Vec<String> = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
-        .map(String::from)
-        .into();
-    args.extend(tool_args(access, cwd));
-    args.push("--strict-mcp-config".into());
-    if let Some(model) = model {
-        args.extend(["--model".into(), model.into()]);
-    }
-    if let Some(session_id) = session_id {
-        args.extend(["--resume".into(), session_id.into()]);
-    }
-    args
-}
-
-fn tool_args(access: ToolAccess, cwd: &Path) -> Vec<String> {
-    let list: Vec<String> = match access {
-        ToolAccess::None => vec!["--tools".into(), String::new()],
-        ToolAccess::ProjectFiles => ["--tools", PROJECT_TOOLS, "--allowedTools", PROJECT_TOOLS, "--permission-mode", "acceptEdits"]
-            .map(String::from)
-            .into(),
-        // No `acceptEdits`: in a non-interactive run every tool use the rules do not allow is denied,
-        // so writes outside `write_dir` fail. The rule is absolute: a relative one follows the shell's
-        // `cd`, and `Edit` rules also cover `Write`.
-        ToolAccess::Agent { write_dir } => vec![
-            "--tools".into(),
-            AGENT_TOOLS.into(),
-            "--allowedTools".into(),
-            format!("Read,Glob,Grep,Bash,Edit({}/{write_dir}/**)", rule_path(cwd)),
-        ],
-    };
-    list
-}
-
-/// An absolute path in Claude Code's rule syntax: `//` then the POSIX form (`C:\a` → `//c/a`).
-fn rule_path(path: &Path) -> String {
-    let text = path.display().to_string().replace('\\', "/");
-    let text = text.strip_prefix("//?/").unwrap_or(&text).trim_end_matches('/');
-    match text.as_bytes() {
-        [drive, b':', rest @ ..] if drive.is_ascii_alphabetic() => {
-            format!("//{}{}", char::from(drive.to_ascii_lowercase()), String::from_utf8_lossy(rest))
-        }
-        _ => format!("/{text}"),
-    }
-}
+";
+const MAX_TOOL_OUTPUT: usize = 4000;
 
 #[derive(Debug, Default)]
 pub struct ClaudeTurn {
@@ -77,30 +28,40 @@ pub struct ClaudeTurn {
 }
 
 impl ClaudeTurn {
-    pub fn feed(&mut self, line: &str) -> Option<Signal> {
-        let event: Value = serde_json::from_str(line.trim()).ok()?;
-        match text(&event, "type")? {
-            "system" if text(&event, "subtype") == Some("init") => self.on_init(&event),
-            "stream_event" => self.on_stream(&event),
+    pub fn feed(&mut self, line: &str) -> Vec<Signal> {
+        match serde_json::from_str::<Value>(line.trim()) {
+            Ok(event) => self.feed_event(&event),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    pub fn feed_event(&mut self, event: &Value) -> Vec<Signal> {
+        let signal = self.on_event(event);
+        signal.into_iter().chain(std::mem::take(&mut self.tools)).collect()
+    }
+
+    fn on_event(&mut self, event: &Value) -> Option<Signal> {
+        match text(event, "type")? {
+            "system" if text(event, "subtype") == Some("init") => self.on_init(event),
+            "stream_event" => self.on_stream(event),
             "assistant" => {
-                self.on_assistant(&event);
+                self.on_assistant(event);
+                None
+            }
+            "user" => {
+                self.on_tool_results(event);
                 None
             }
             "rate_limit_event" => {
-                self.outcome.limits = limits(&event);
+                self.outcome.limits = limits(event);
                 None
             }
             "result" => {
-                self.on_result(&event);
+                self.on_result(event);
                 None
             }
             _ => None,
         }
-    }
-
-    /// Tool calls seen since the last call.
-    pub fn take_tools(&mut self) -> Vec<Signal> {
-        std::mem::take(&mut self.tools)
     }
 
     pub fn finish(mut self) -> TurnOutcome {
@@ -181,10 +142,24 @@ impl ClaudeTurn {
             return;
         }
         let path = TOOL_TARGETS.iter().find_map(|key| input.get(*key).and_then(Value::as_str));
-        self.tools.push(Signal::Tool {
+        self.tools.push(Signal::Tool(ToolCall {
+            id: text(block, "id").map(str::to_owned),
             name: name.to_owned(),
             path: path.map(str::to_owned),
-        });
+            input: Value::Object(input.clone()),
+        }));
+    }
+
+    fn on_tool_results(&mut self, event: &Value) {
+        let blocks = event.pointer("/message/content").and_then(Value::as_array).into_iter().flatten();
+        for block in blocks.filter(|b| text(b, "type") == Some("tool_result")) {
+            let Some(id) = text(block, "tool_use_id") else { continue };
+            self.tools.push(Signal::ToolResult {
+                id: id.to_owned(),
+                output: shortened(&result_text(block.get("content"))),
+                is_error: block.get("is_error").and_then(Value::as_bool).unwrap_or(false),
+            });
+        }
     }
 
     fn on_result(&mut self, event: &Value) {
@@ -258,6 +233,25 @@ fn limits(event: &Value) -> Option<UsageLimits> {
     })
 }
 
+fn result_text(content: Option<&Value>) -> String {
+    match content {
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Array(parts)) => parts.iter().filter_map(|p| text(p, "text")).collect::<Vec<_>>().join("
+"),
+        _ => String::new(),
+    }
+}
+
+fn shortened(output: &str) -> String {
+    if output.chars().count() <= MAX_TOOL_OUTPUT {
+        return output.to_owned();
+    }
+    let mut cut: String = output.chars().take(MAX_TOOL_OUTPUT).collect();
+    cut.push_str("
+…");
+    cut
+}
+
 fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }
@@ -278,46 +272,8 @@ mod tests {
 
     fn run(lines: &str) -> (Vec<Signal>, TurnOutcome) {
         let mut turn = ClaudeTurn::default();
-        let signals = lines.lines().filter_map(|l| turn.feed(l)).collect();
+        let signals = lines.lines().flat_map(|l| turn.feed(l)).collect();
         (signals, turn.finish())
-    }
-
-    const PROJECT_DIR: &str = r"C:\Data\black-creek";
-
-    #[test]
-    fn args_resume_the_session_and_disable_tools() {
-        let first = args(None, None, ToolAccess::None, Path::new(PROJECT_DIR));
-        assert!(first.windows(2).any(|w| w == ["--tools", ""]));
-        assert!(!first.contains(&"--permission-mode".to_owned()));
-        assert!(!first.contains(&"--resume".to_owned()));
-        let next = args(Some("haiku"), Some("ses-1"), ToolAccess::None, Path::new(PROJECT_DIR));
-        assert!(next.windows(2).any(|w| w == ["--model", "haiku"]));
-        assert!(next.windows(2).any(|w| w == ["--resume", "ses-1"]));
-    }
-
-    #[test]
-    fn project_chats_may_read_edit_and_run_commands() {
-        let args = args(None, None, ToolAccess::ProjectFiles, Path::new(PROJECT_DIR));
-        assert!(args.windows(2).any(|w| w == ["--tools", PROJECT_TOOLS]));
-        assert!(args.windows(2).any(|w| w == ["--allowedTools", PROJECT_TOOLS]));
-        assert!(args.windows(2).any(|w| w == ["--permission-mode", "acceptEdits"]));
-        assert!(PROJECT_TOOLS.split(',').any(|t| t == "Bash"));
-    }
-
-    #[test]
-    fn artifact_agents_may_run_commands_but_write_only_their_folder() {
-        let args = args(None, None, ToolAccess::Agent { write_dir: "artifacts/initial" }, Path::new(PROJECT_DIR));
-        assert!(args.windows(2).any(|w| w == ["--tools", AGENT_TOOLS]));
-        assert!(args.windows(2).any(|w| w[0] == "--allowedTools"
-            && w[1] == "Read,Glob,Grep,Bash,Edit(//c/Data/black-creek/artifacts/initial/**)"));
-        assert!(!args.contains(&"--permission-mode".to_owned()));
-    }
-
-    #[test]
-    fn rule_paths_are_absolute_in_posix_form() {
-        assert_eq!(rule_path(Path::new(r"C:\Users\me\Data.Procheck\p\")), "//c/Users/me/Data.Procheck/p");
-        assert_eq!(rule_path(Path::new(r"\\?\D:\work\p")), "//d/work/p");
-        assert_eq!(rule_path(Path::new("/home/me/p")), "//home/me/p");
     }
 
     #[test]
@@ -378,5 +334,38 @@ mod tests {
         let (_, outcome) = run(&TURN.lines().take(3).collect::<Vec<_>>().join("\n"));
         assert_eq!(outcome.text, "**Hello!");
         assert!(outcome.context.is_none());
+    }
+
+    const TOOL_USE_AND_RESULT: &str = concat!(
+        r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu-1","name":"Bash","input":{"command":"pnpm test"}}]}}"#, "
+",
+        r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu-1","name":"Bash","input":{"command":"pnpm test"}}]}}"#, "
+",
+        r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu-1","content":[{"type":"text","text":"2 passed"}],"is_error":false}]}}"#, "
+",
+    );
+
+    #[test]
+    fn tool_calls_carry_their_id_input_and_result() {
+        let (signals, _) = run(TOOL_USE_AND_RESULT);
+        assert_eq!(
+            signals,
+            vec![
+                Signal::Tool(ToolCall {
+                    id: Some("tu-1".into()),
+                    name: "Bash".into(),
+                    path: Some("pnpm test".into()),
+                    input: serde_json::json!({ "command": "pnpm test" }),
+                }),
+                Signal::ToolResult { id: "tu-1".into(), output: "2 passed".into(), is_error: false },
+            ]
+        );
+    }
+
+    #[test]
+    fn long_tool_output_is_shortened() {
+        let output = shortened(&"x".repeat(MAX_TOOL_OUTPUT + 10));
+        assert_eq!(output.chars().count(), MAX_TOOL_OUTPUT + 2);
+        assert!(output.ends_with('…'));
     }
 }

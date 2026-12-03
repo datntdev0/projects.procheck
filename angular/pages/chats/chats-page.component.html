@@ -60,8 +60,8 @@
               <div class="m-meta">
                 <b>{{ 'ch.assistant' | t }}</b><span class="cli-b" [class.codex]="agent() === 'codex'">{{ agentName() }}</span>
               </div>
-              @if (live.text) {
-                <pc-markdown class="caret" [source]="live.text" />
+              @if (live.items.length) {
+                <pc-chat-items [items]="live.items" [live]="true" (answered)="answer($event)" />
               } @else {
                 <div class="typing" [attr.aria-label]="'ch.thinking' | t"><i></i><i></i><i></i></div>
               }

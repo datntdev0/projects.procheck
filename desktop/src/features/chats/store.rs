@@ -9,7 +9,7 @@ use std::sync::{Mutex, MutexGuard};
 use serde::{Deserialize, Serialize};
 
 use super::{ChatMessage, ChatSummary, UsageLimits, now};
-use crate::features::agents::AgentId;
+use crate::agents::AgentId;
 use crate::infra::storage::{StorageError, StorageResult, json_file};
 
 const INDEX_FILE: &str = "index.json";
@@ -235,7 +235,8 @@ impl ChatStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::features::chats::{LimitKind, LimitWindow, MessageStatus, Role};
+    use crate::agents::usage::{LimitKind, LimitWindow};
+    use crate::features::chats::{ChatItem, MessageStatus, Role, ToolStatus};
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("procheck-chats-{name}-{}", std::process::id()));
@@ -251,6 +252,7 @@ mod tests {
             text: text.into(),
             status: MessageStatus::Complete,
             error: None,
+            items: Vec::new(),
         }
     }
 
@@ -271,6 +273,35 @@ mod tests {
         assert_eq!(summary.project_id.as_deref(), Some("p1"));
         let messages = reloaded.messages(&chat.id).unwrap();
         assert_eq!(messages.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["Hi\nthere", "**Hello**"]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn tool_items_are_kept_and_old_messages_still_read() {
+        let dir = temp_dir("items");
+        let store = ChatStore::open(dir.clone()).unwrap();
+        let chat = store.create(AgentId::Claude, None, None).unwrap();
+        let mut answer = message(&store, Role::Assistant, "Done");
+        answer.items = vec![
+            ChatItem::Tool {
+                id: Some("t1".into()),
+                name: "Bash".into(),
+                target: Some("pnpm test".into()),
+                status: ToolStatus::Done,
+                output: Some("ok".into()),
+                note: None,
+                ask: None,
+            },
+            ChatItem::Text { text: "Done".into() },
+        ];
+        store.append(&chat.id, &answer).unwrap();
+        let old = r#"{"id":"m0","role":"assistant","at":"2026-01-01T00:00:00+07:00","text":"Hi","status":"complete"}"#;
+        OpenOptions::new().append(true).open(store.transcript_path(&chat.id)).unwrap().write_all(format!("{old}
+").as_bytes()).unwrap();
+
+        let messages = store.messages(&chat.id).unwrap();
+        assert_eq!(messages[0].items, answer.items);
+        assert_eq!((messages[1].text.as_str(), messages[1].items.len()), ("Hi", 0));
         fs::remove_dir_all(dir).unwrap();
     }
 

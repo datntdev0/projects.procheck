@@ -11,15 +11,16 @@ import { AGENT_NAMES } from '@features/agents/agents.service';
 import { ChatScopesService } from '@features/chats/chat-scopes.service';
 import type { ChatMessage, ChatScope, ScopeFilter } from '@features/chats/chats.model';
 import { ChatsService } from '@features/chats/chats.service';
+import type { AnsweredAsk } from '@features/asks/asks.model';
 import type { AgentId } from '@features/settings/app-settings.model';
 import { AppSettingsService } from '@features/settings/app-settings.service';
-import { ChatComposerComponent, STATE_TONES } from '@pages/chats/chat-composer.component';
+import { ChatComposerComponent, STATE_TONES } from '@components/chats/chat-composer.component';
 import { ChatHistoryComponent } from '@pages/chats/chat-history.component';
-import { ChatMessageComponent } from '@pages/chats/chat-message.component';
+import { ChatMessageComponent } from '@components/chats/chat-message.component';
 import { ChatScopePickerComponent } from '@pages/chats/chat-scope-picker.component';
 import { ChatUsageComponent } from '@pages/chats/chat-usage.component';
-import { displayedModel, lastOf, promptBefore, reportChatError, reportSendError, scrollThreadToEnd } from '@pages/chats/chat-thread';
-import { MarkdownComponent } from '@pages/chats/markdown.component';
+import { displayedModel, lastOf, promptBefore, reportChatError, reportSendError, scrollThreadToEnd } from '@components/chats/chat-thread';
+import { ChatItemsComponent } from '@components/chats/chat-items.component';
 import { I18nService } from '@shared/i18n/i18n.service';
 import type { TranslationKey } from '@shared/i18n/locales/en';
 import { TranslatePipe } from '@shared/i18n/translate.pipe';
@@ -46,7 +47,7 @@ const PROJECT_SUGGESTIONS: TranslationKey[] = ['as.suggest.summarize', 'as.sugge
     IconComponent,
     TooltipDirective,
     TranslatePipe,
-    MarkdownComponent,
+    ChatItemsComponent,
     ChatComposerComponent,
     ChatHistoryComponent,
     ChatMessageComponent,
@@ -101,7 +102,7 @@ export class AssistantPanelComponent {
     });
     afterRenderEffect(() => {
       this.messages();
-      this.live()?.text;
+      this.live()?.items;
       scrollThreadToEnd(this.list()?.nativeElement, !!this.live());
     });
   }
@@ -148,6 +149,10 @@ export class AssistantPanelComponent {
 
   protected stop(): void {
     void this.session.stop();
+  }
+
+  protected answer(answered: AnsweredAsk): void {
+    this.session.answer(answered.askId, answered.answer).catch((error: unknown) => reportChatError(this.toast, this.i18n, 'ch.err.answer', error));
   }
 
   private follow(project: string | null, loaded: boolean): void {

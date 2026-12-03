@@ -21,7 +21,7 @@ import { formatDate } from '@shared/format/date';
 import { I18nService } from '@shared/i18n/i18n.service';
 import { TranslatePipe } from '@shared/i18n/translate.pipe';
 
-import { MarkdownComponent } from '../chats/markdown.component';
+import { MarkdownComponent } from '@components/chats/markdown.component';
 import { ProjectGateComponent } from '../project/project-gate.component';
 
 interface TreeArtifact {

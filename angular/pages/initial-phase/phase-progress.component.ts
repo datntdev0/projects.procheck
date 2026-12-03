@@ -16,7 +16,7 @@ import { I18nService } from '@shared/i18n/i18n.service';
 import type { TranslationKey } from '@shared/i18n/locales/en';
 import { TranslatePipe } from '@shared/i18n/translate.pipe';
 
-import { MarkdownComponent } from '../chats/markdown.component';
+import { MarkdownComponent } from '@components/chats/markdown.component';
 import { ARTIFACT_ICON, InitialStep, StepArtifact, STEP_BADGE, isApproved } from './initial-steps';
 
 /** Icon of what the agent is doing, by tool name. */

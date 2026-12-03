@@ -16,9 +16,10 @@ use super::check::{self, OutputIssue};
 use super::history;
 use super::prompt::{self, PromptInput};
 use super::{ArtifactsError, INITIAL_DIR, Loaded, load};
-use crate::features::agents::{self, AgentId};
-use crate::features::chats::runner::{self, CliRun, Execution, Signal};
-use crate::features::chats::{ToolAccess, now};
+use crate::agents::events::Signal;
+use crate::agents::oneshot::{self, CliRun, Execution};
+use crate::agents::usage::{ToolAccess, now};
+use crate::agents::{self, AgentId};
 use crate::features::projects::DocumentLanguage;
 use crate::features::projects::customization::{PhaseCustomization, StepCustomization};
 use crate::features::projects::registry::ProjectRegistry;
@@ -385,7 +386,7 @@ impl AgentRun<'_> {
     fn execute(&self, prompt: &str, session: Option<&str>, emit: &mut dyn FnMut(GenerateEvent)) -> Execution {
         let run = CliRun { prompt, session, ..self.run };
         let root = &self.dirs.root;
-        runner::run_cli(&run, &mut |switch| self.ctx.runs.attach(self.project_id, switch), &mut |signal| forward(root, signal, emit))
+        oneshot::run_cli(&run, &mut |switch| self.ctx.runs.attach(self.project_id, switch), &mut |signal| forward(root, signal, emit))
     }
 
     /// Resumes the session with the gaps of the output until there are none or the follow-ups run
@@ -429,12 +430,12 @@ impl AgentRun<'_> {
 
 fn forward(root: &Path, signal: Signal, emit: &mut dyn FnMut(GenerateEvent)) {
     match signal {
-        Signal::Tool { name, path } => {
-            let path = path.map(|p| display_path(root, &name, &p));
-            emit(GenerateEvent::Activity { tool: name, path });
+        Signal::Tool(call) => {
+            let path = call.path.map(|p| display_path(root, &call.name, &p));
+            emit(GenerateEvent::Activity { tool: call.name, path });
         }
         Signal::Delta(text) => emit(GenerateEvent::Text { text }),
-        Signal::Session { .. } => {}
+        Signal::Session { .. } | Signal::ToolResult { .. } => {}
     }
 }
 

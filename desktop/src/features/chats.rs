@@ -2,14 +2,15 @@
 //! scratch folder without tools. A project chat runs from the project directory and lets the CLI
 //! read and edit the files there. History of both is kept in the application data directory
 //! (`<data dir>\chats`) and every turn uses the CLI's Procheck home, resuming the chat's CLI session.
-mod claude;
-mod codex;
 pub mod runner;
 pub mod store;
+pub mod turn;
 
 use serde::{Deserialize, Serialize};
 
-use crate::features::agents::AgentId;
+pub use crate::agents::asks::{Answers, Question};
+pub use crate::agents::usage::{ContextUsage, TokenTotals, ToolAccess, TurnError, UsageLimits, now};
+use crate::agents::AgentId;
 
 pub const TITLE_MAX_CHARS: usize = 52;
 
@@ -64,40 +65,64 @@ pub struct ChatMessage {
     pub status: MessageStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<TurnError>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<ChatItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum ChatItem {
+    Text {
+        text: String,
+    },
+    Tool {
+        #[serde(default)]
+        id: Option<String>,
+        name: String,
+        #[serde(default)]
+        target: Option<String>,
+        status: ToolStatus,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ask: Option<AskState>,
+    },
+    Question {
+        ask_id: String,
+        questions: Vec<Question>,
+        status: AskStatus,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answers: Option<Answers>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ToolStatus {
+    Running,
+    Done,
+    Failed,
+    Denied,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AskStatus {
+    Pending,
+    Allowed,
+    AllowedForChat,
+    Denied,
+    Answered,
+    Cancelled,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct TurnError {
-    pub code: String,
-    pub message: String,
-}
-
-/// Context window of the last reply: what the next prompt will carry.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct ContextUsage {
-    pub cache_read: u64,
-    pub new_input: u64,
-    pub output: u64,
-    pub window: Option<u64>,
-    pub at: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct TokenTotals {
-    pub input: u64,
-    pub output: u64,
-    pub cache_read: u64,
-}
-
-impl TokenTotals {
-    pub fn add(&mut self, other: TokenTotals) {
-        self.input += other.input;
-        self.output += other.output;
-        self.cache_read += other.cache_read;
-    }
+pub struct AskState {
+    pub id: String,
+    pub status: AskStatus,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -106,54 +131,6 @@ pub struct ChatUsage {
     pub context: Option<ContextUsage>,
     pub totals: TokenTotals,
     pub cost_usd: Option<f64>,
-}
-
-/// Account-wide usage limits of one CLI, as reported after its last reply.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UsageLimits {
-    pub agent: AgentId,
-    pub plan: Option<String>,
-    pub at: String,
-    pub windows: Vec<LimitWindow>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LimitWindow {
-    pub kind: LimitKind,
-    pub used_percent: f64,
-    pub resets_at: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum LimitKind {
-    FiveHour,
-    Weekly,
-    Monthly,
-    Other,
-}
-
-impl LimitKind {
-    pub fn from_minutes(minutes: u64) -> Self {
-        match minutes {
-            300 => Self::FiveHour,
-            10_080 => Self::Weekly,
-            43_200 => Self::Monthly,
-            _ => Self::Other,
-        }
-    }
-}
-
-/// What the CLI may do during a turn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToolAccess {
-    None,
-    ProjectFiles,
-    /// An artifact agent: reads the whole project and writes only below `write_dir` (relative to
-    /// the project directory, forward slashes). No shell and no web.
-    Agent { write_dir: &'static str },
 }
 
 /// Title of a new chat: the first line of the first message, shortened.
@@ -165,15 +142,6 @@ pub fn title_from(text: &str) -> String {
         title.push('…');
     }
     title
-}
-
-pub fn now() -> String {
-    chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
-}
-
-pub fn from_epoch_seconds(seconds: i64) -> Option<String> {
-    chrono::DateTime::from_timestamp(seconds, 0)
-        .map(|t| t.with_timezone(&chrono::Local).to_rfc3339_opts(chrono::SecondsFormat::Secs, false))
 }
 
 #[cfg(test)]
@@ -190,11 +158,4 @@ mod tests {
         assert_eq!(title_from("   "), "");
     }
 
-    #[test]
-    fn limit_kinds_follow_the_window_length() {
-        assert_eq!(LimitKind::from_minutes(300), LimitKind::FiveHour);
-        assert_eq!(LimitKind::from_minutes(10_080), LimitKind::Weekly);
-        assert_eq!(LimitKind::from_minutes(43_200), LimitKind::Monthly);
-        assert_eq!(LimitKind::from_minutes(60), LimitKind::Other);
-    }
 }

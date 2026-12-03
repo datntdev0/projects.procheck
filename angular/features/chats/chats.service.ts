@@ -7,7 +7,10 @@ import { AppSettingsService } from '@features/settings/app-settings.service';
 import { DesktopIpcService } from '@shared/desktop/desktop-ipc.service';
 
 import { ChatSession } from './chat-session';
+import type { AskAnswer } from '@features/asks/asks.model';
+
 import type { ChatEvent, ChatMessage, ChatScope, ChatSummary, ChatsOverview, LiveTurn, TurnResult, UsageLimits } from './chats.model';
+import { withDelta, withItem } from './chats.model';
 
 interface ChatPaths {
   chatsDir: string;
@@ -102,7 +105,7 @@ export class ChatsService {
   }
 
   async send(id: string, text: string): Promise<void> {
-    this.liveMap.update((all) => ({ ...all, [id]: { text: '', model: null } }));
+    this.liveMap.update((all) => ({ ...all, [id]: { items: [], model: null } }));
     const channel = new Channel<ChatEvent>();
     channel.onmessage = (event) => this.onEvent(id, event);
     try {
@@ -115,6 +118,10 @@ export class ChatsService {
 
   stop(id: string): Promise<boolean> {
     return this.ipc.invoke<boolean>('chats_stop', { id });
+  }
+
+  answer(id: string, askId: string, answer: AskAnswer): Promise<boolean> {
+    return this.ipc.invoke<boolean>('chats_answer', { id, askId, answer });
   }
 
   async rename(id: string, title: string): Promise<void> {
@@ -147,10 +154,16 @@ export class ChatsService {
       this.replace(event.chat);
       this.appendMessage(id, event.message);
     } else if (event.type === 'started') {
-      this.liveMap.update((all) => ({ ...all, [id]: { text: all[id]?.text ?? '', model: event.model } }));
+      this.updateLive(id, (live) => ({ ...live, model: event.model }));
+    } else if (event.type === 'delta') {
+      this.updateLive(id, (live) => ({ ...live, items: withDelta(live.items, event.index, event.text) }));
     } else {
-      this.liveMap.update((all) => ({ ...all, [id]: { model: all[id]?.model ?? null, text: (all[id]?.text ?? '') + event.text } }));
+      this.updateLive(id, (live) => ({ ...live, items: withItem(live.items, event.index, event.item) }));
     }
+  }
+
+  private updateLive(id: string, change: (live: LiveTurn) => LiveTurn): void {
+    this.liveMap.update((all) => ({ ...all, [id]: change(all[id] ?? { items: [], model: null }) }));
   }
 
   private finish(id: string, result: TurnResult): void {

@@ -8,7 +8,9 @@ use tauri::{AppHandle, Manager, Runtime, State};
 
 use super::{CommandError, CommandResult};
 use crate::container::AppDirectories;
-use crate::features::agents::AgentId;
+use crate::agents::AgentId;
+use crate::agents::asks::{AskAnswer, AskBroker};
+use crate::agents::registry::HostRegistry;
 use crate::features::chats::runner::{self, ChatEvent, ChatRunError, ChatRuns, TurnContext, TurnResult};
 use crate::features::chats::store::{ChatStore, ChatStoreError};
 use crate::features::chats::{ChatMessage, ChatSummary, ToolAccess, UsageLimits};
@@ -107,16 +109,36 @@ pub fn chats_pin(store: State<'_, ChatStore>, id: String, pinned: bool) -> Comma
 }
 
 #[tauri::command]
-pub fn chats_delete(store: State<'_, ChatStore>, runs: State<'_, ChatRuns>, id: String) -> CommandResult<()> {
+pub fn chats_delete(
+    store: State<'_, ChatStore>,
+    runs: State<'_, ChatRuns>,
+    hosts: State<'_, HostRegistry>,
+    asks: State<'_, AskBroker>,
+    id: String,
+) -> CommandResult<()> {
     if runs.running().contains(&id) {
         return Err(ChatRunError::Busy.into());
     }
-    Ok(store.delete(&id)?)
+    store.delete(&id)?;
+    hosts.release(&id);
+    asks.forget(&id);
+    if let Err(e) = std::fs::remove_file(runner::audit_file(&store, &id))
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        log::warn!("could not delete the decisions of chat {id}: {e}");
+    }
+    Ok(())
 }
 
 #[tauri::command]
-pub fn chats_stop(runs: State<'_, ChatRuns>, id: String) -> bool {
+pub fn chats_stop(runs: State<'_, ChatRuns>, asks: State<'_, AskBroker>, id: String) -> bool {
+    asks.cancel(&id);
     runs.stop(&id)
+}
+
+#[tauri::command]
+pub fn chats_answer(asks: State<'_, AskBroker>, id: String, ask_id: String, answer: AskAnswer) -> bool {
+    asks.answer(&id, &ask_id, answer)
 }
 
 #[tauri::command]
@@ -142,6 +164,8 @@ fn run_turn<R: Runtime>(app: &AppHandle<R>, id: &str, text: &str, channel: &Chan
     let ctx = TurnContext {
         store: &store,
         runs: &app.state::<ChatRuns>(),
+        hosts: &app.state::<HostRegistry>(),
+        asks: &app.state::<AskBroker>(),
         claude: agents.claude,
         codex: agents.codex,
         cli_dir: directories.cli_dir(),

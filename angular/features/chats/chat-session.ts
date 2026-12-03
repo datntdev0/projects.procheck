@@ -1,6 +1,7 @@
 import { computed, signal } from '@angular/core';
 
 import type { AgentConnectionsService } from '@features/agents/agent-connections.service';
+import type { AskAnswer } from '@features/asks/asks.model';
 import type { AgentId } from '@features/settings/app-settings.model';
 
 import type { ChatScope } from './chats.model';
@@ -82,5 +83,10 @@ export class ChatSession {
   stop(): Promise<boolean> {
     const id = this.currentId();
     return id ? this.chats.stop(id) : Promise.resolve(false);
+  }
+
+  answer(askId: string, answer: AskAnswer): Promise<boolean> {
+    const id = this.currentId();
+    return id ? this.chats.answer(id, askId, answer) : Promise.resolve(false);
   }
 }

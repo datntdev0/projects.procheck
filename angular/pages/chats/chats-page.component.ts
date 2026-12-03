@@ -12,19 +12,20 @@ import { AGENT_NAMES } from '@features/agents/agents.service';
 import { ChatScopesService } from '@features/chats/chat-scopes.service';
 import type { ChatMessage, ChatScope } from '@features/chats/chats.model';
 import { ChatsService } from '@features/chats/chats.service';
+import type { AnsweredAsk } from '@features/asks/asks.model';
 import type { AgentId } from '@features/settings/app-settings.model';
 import { AppSettingsService } from '@features/settings/app-settings.service';
 import { I18nService } from '@shared/i18n/i18n.service';
 import type { TranslationKey } from '@shared/i18n/locales/en';
 import { TranslatePipe } from '@shared/i18n/translate.pipe';
 
-import { ChatComposerComponent } from './chat-composer.component';
+import { ChatComposerComponent } from '@components/chats/chat-composer.component';
 import { ChatHistoryComponent } from './chat-history.component';
 import { ChatScopePickerComponent } from './chat-scope-picker.component';
-import { displayedModel, lastOf, promptBefore, reportChatError, reportSendError, scrollThreadToEnd } from './chat-thread';
-import { ChatMessageComponent } from './chat-message.component';
+import { displayedModel, lastOf, promptBefore, reportChatError, reportSendError, scrollThreadToEnd } from '@components/chats/chat-thread';
+import { ChatMessageComponent } from '@components/chats/chat-message.component';
 import { ChatUsageComponent } from './chat-usage.component';
-import { MarkdownComponent } from './markdown.component';
+import { ChatItemsComponent } from '@components/chats/chat-items.component';
 
 export const DRAFT_ROUTE_ID = 'new';
 
@@ -58,7 +59,7 @@ const SUGGESTIONS: Suggestion[] = [
     IconComponent,
     TooltipDirective,
     TranslatePipe,
-    MarkdownComponent,
+    ChatItemsComponent,
     ChatComposerComponent,
     ChatHistoryComponent,
     ChatMessageComponent,
@@ -112,7 +113,7 @@ export class ChatsPageComponent {
     });
     afterRenderEffect(() => {
       this.messages();
-      this.live()?.text;
+      this.live()?.items;
       this.scrollToEnd();
     });
   }
@@ -159,6 +160,10 @@ export class ChatsPageComponent {
 
   protected stop(): void {
     void this.session.stop();
+  }
+
+  protected answer(answered: AnsweredAsk): void {
+    this.session.answer(answered.askId, answered.answer).catch((error: unknown) => reportChatError(this.toast, this.i18n, 'ch.err.answer', error));
   }
 
   protected onKeydown(event: KeyboardEvent): void {

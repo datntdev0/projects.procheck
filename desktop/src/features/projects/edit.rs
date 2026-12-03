@@ -147,7 +147,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::*;
-    use crate::features::agents::AgentId;
+    use crate::agents::AgentId;
     use crate::features::projects::create::{self, NewProject};
     use crate::features::projects::{DocumentLanguage, ProjectPhase, read_manifest};
 
