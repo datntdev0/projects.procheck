@@ -3,9 +3,8 @@
   const task = (c, d, verify, subs, x) => Object.assign({ c, d, verify, subs, state: 'pending', sha: null }, x || {});
   const dod = (c, how, x) => Object.assign({ c, how, res: null }, x || {});
   const dec = (q, opts, pick, round) => ({ q, opts, pick, round });
-  const group = (title, rows) => ({ title, rows });
-  const svc = (name, d, tech) => ({ name, d, tech });
-  const proj = (name, d, state) => ({ name, d, state });
+  const svc = (catalog, service, tech, description) => ({ catalog, service, tech, description });
+  const dir = (path, stack, description, state) => Object.assign({ path, stack, description }, state ? { state } : {});
   const JAVA = 'Java 21 · Spring Boot 3.3';
 
   PC.data.scaffolding = {
@@ -24,24 +23,29 @@
         ],
         context: 'Omnichannel retail platform for Mekong Retail: storefront, ordering, inventory and pricing for 120 stores and the web shop. The existing Java and React code is kept and extended.',
         services: [
-          group('Catalog', [svc('inventory-service', 'Catalog data, changed together with stock in the warehouse flow', JAVA)]),
-          group('Ordering', [svc('order-service', 'Order lifecycle: an order, its payment and the customer change in one transaction', JAVA)]),
-          group('Checkout', [svc('order-service', 'Basket to order and payment, in the same transaction as the order', JAVA)]),
-          group('Customer', [svc('order-service', 'Customer profile, changed with the order it belongs to', JAVA)]),
-          group('Inventory', [svc('inventory-service', 'Stock levels, updated by the warehouse flow', JAVA)]),
-          group('Fulfilment', [svc('inventory-service', 'Picking and dispatch, update stock and catalog together', JAVA)]),
-          group('Pricing', [svc('pricing-engine', 'Price calculation: hot path at campaign peaks, scales on its own', JAVA)]),
-          group('Promotions', [svc('pricing-engine', 'Campaign rules evaluated with the price, on the same hot path', JAVA)]),
-          group('Entry point', [svc('storefront-web', 'The only entry point for shoppers', 'BFF · React 18 · Vite')]),
+          svc('Catalog', 'inventory-service', JAVA, 'Catalog data, changed together with stock in the warehouse flow'),
+          svc('Ordering', 'order-service', JAVA, 'Order lifecycle: an order, its payment and the customer change in one transaction'),
+          svc('Checkout', 'order-service', JAVA, 'Basket to order and payment, in the same transaction as the order'),
+          svc('Customer', 'order-service', JAVA, 'Customer profile, changed with the order it belongs to'),
+          svc('Inventory', 'inventory-service', JAVA, 'Stock levels, updated by the warehouse flow'),
+          svc('Fulfilment', 'inventory-service', JAVA, 'Picking and dispatch, update stock and catalog together'),
+          svc('Pricing', 'pricing-engine', JAVA, 'Price calculation: hot path at campaign peaks, scales on its own'),
+          svc('Promotions', 'pricing-engine', JAVA, 'Campaign rules evaluated with the price, on the same hot path'),
+          svc('Entry point', 'storefront-web', 'BFF · React 18 · Vite', 'The only entry point for shoppers'),
         ],
         codebase: [
-          group('Java 21 / Spring Boot 3.3', [proj('order-service/', 'Ordering, Checkout, Customer', 'existing'), proj('inventory-service/', 'Inventory, Fulfilment, Catalog', 'existing'), proj('pricing-engine/', 'Pricing, Promotions', 'existing'), proj('shared-kernel/', 'Shared contracts and the event bus abstraction', 'existing'), proj('service-defaults/', 'Health, tracing, Problem Details', 'new')]),
-          group('React 18 / Vite', [proj('storefront-web/', 'BFF and web app', 'existing')]),
-          group('Playwright / TypeScript', [proj('tests/e2e/', 'Smoke tests: storefront loads, order API health', 'new')]),
-          group('Bicep', [proj('infra/bicep/', 'core · data · apps', 'new')]),
-          group('Azure DevOps Pipelines', [proj('.azure-pipelines/', 'templates · services · web', 'new')]),
-          group('Containers', [proj('.devcontainer/', 'JDK 21, Node 22, pnpm, Azure CLI', 'new'), proj('deploy/docker-compose/', 'PostgreSQL 16 · Service Bus emulator', 'new')]),
-          group('Markdown', [proj('docs/adr/', 'Architecture decision records', 'new')]),
+          dir('order-service/', 'Java 21 / Spring Boot 3.3', 'Ordering, Checkout, Customer', 'existing'),
+          dir('inventory-service/', 'Java 21 / Spring Boot 3.3', 'Inventory, Fulfilment, Catalog', 'existing'),
+          dir('pricing-engine/', 'Java 21 / Spring Boot 3.3', 'Pricing, Promotions', 'existing'),
+          dir('shared-kernel/', 'Java 21 / Spring Boot 3.3', 'Shared contracts and the event bus abstraction', 'existing'),
+          dir('service-defaults/', 'Java 21 / Spring Boot 3.3', 'Health, tracing, Problem Details', 'new'),
+          dir('storefront-web/', 'React 18 / Vite', 'BFF and web app', 'existing'),
+          dir('tests/e2e/', 'Playwright / TypeScript', 'Smoke tests: storefront loads, order API health', 'new'),
+          dir('infra/bicep/', 'Bicep', 'core · data · apps', 'new'),
+          dir('.azure-pipelines/', 'Azure DevOps Pipelines', 'templates · services · web', 'new'),
+          dir('.devcontainer/', 'Containers', 'JDK 21, Node 22, pnpm, Azure CLI', 'new'),
+          dir('deploy/docker-compose/', 'Containers', 'PostgreSQL 16 · Service Bus emulator', 'new'),
+          dir('docs/adr/', 'Markdown', 'Architecture decision records', 'new'),
         ],
         constraints: ['REST with URL versioning /api/v{n}, RFC 7807 errors, one OpenAPI document per service', 'No service reads another service\'s schema; integration through Service Bus events', 'Existing code is not moved or deleted', 'Integration tests use Testcontainers'],
       },
@@ -87,20 +91,23 @@
         history: [],
         context: 'Cổng học tập cho Red River Edu: lớp học, bài tập, lớp trực tuyến và báo cáo cho phụ huynh, ưu tiên di động.',
         services: [
-          group('Tài khoản', [svc('api', 'Tài khoản, cùng một giao dịch và cùng đội phát triển với Lớp học', 'NestJS 10 · PostgreSQL 16')]),
-          group('Lớp học', [svc('api', 'Lớp học, module riêng trong cùng một deployable', 'NestJS 10 · PostgreSQL 16')]),
-          group('Bài tập', [svc('api', 'Bài tập, module riêng trong cùng một deployable', 'NestJS 10 · PostgreSQL 16')]),
-          group('Báo cáo', [svc('api', 'Báo cáo cho phụ huynh, đọc dữ liệu qua module', 'NestJS 10 · PostgreSQL 16')]),
-          group('Lớp trực tuyến', [svc('live', 'Tải và vòng đời riêng, dùng LiveKit tự vận hành', 'NestJS 10 · LiveKit')]),
-          group('Điểm vào', [svc('web', 'Một điểm vào cho học sinh, giáo viên và phụ huynh', 'Next.js 14 · PWA')]),
+          svc('Tài khoản', 'api', 'NestJS 10 · PostgreSQL 16', 'Tài khoản, cùng một giao dịch và cùng đội phát triển với Lớp học'),
+          svc('Lớp học', 'api', 'NestJS 10 · PostgreSQL 16', 'Lớp học, module riêng trong cùng một deployable'),
+          svc('Bài tập', 'api', 'NestJS 10 · PostgreSQL 16', 'Bài tập, module riêng trong cùng một deployable'),
+          svc('Báo cáo', 'api', 'NestJS 10 · PostgreSQL 16', 'Báo cáo cho phụ huynh, đọc dữ liệu qua module'),
+          svc('Lớp trực tuyến', 'live', 'NestJS 10 · LiveKit', 'Tải và vòng đời riêng, dùng LiveKit tự vận hành'),
+          svc('Điểm vào', 'web', 'Next.js 14 · PWA', 'Một điểm vào cho học sinh, giáo viên và phụ huynh'),
         ],
         codebase: [
-          group('NestJS 10 / TypeScript', [proj('apps/api/', 'Module theo context'), proj('apps/live/', 'Service cấp token LiveKit')]),
-          group('Next.js 14 / TypeScript', [proj('apps/web/', 'PWA ưu tiên di động')]),
-          group('TypeScript dùng chung', [proj('packages/contracts/', 'DTO dùng chung'), proj('packages/config/', 'eslint, tsconfig'), proj('tests/e2e/', 'Playwright smoke')]),
-          group('Terraform', [proj('infra/terraform/', 'Mạng, PostgreSQL, Kubernetes, LiveKit')]),
-          group('Docker Compose', [proj('deploy/docker-compose/', 'PostgreSQL 16 cho môi trường local')]),
-          group('GitHub Actions', [proj('.github/workflows/', 'verify, e2e, deploy dev')]),
+          dir('apps/api/', 'NestJS 10 / TypeScript', 'Module theo context'),
+          dir('apps/live/', 'NestJS 10 / TypeScript', 'Service cấp token LiveKit'),
+          dir('apps/web/', 'Next.js 14 / TypeScript', 'PWA ưu tiên di động'),
+          dir('packages/contracts/', 'TypeScript dùng chung', 'DTO dùng chung'),
+          dir('packages/config/', 'TypeScript dùng chung', 'eslint, tsconfig'),
+          dir('tests/e2e/', 'TypeScript dùng chung', 'Playwright smoke'),
+          dir('infra/terraform/', 'Terraform', 'Mạng, PostgreSQL, Kubernetes, LiveKit'),
+          dir('deploy/docker-compose/', 'Docker Compose', 'PostgreSQL 16 cho môi trường local'),
+          dir('.github/workflows/', 'GitHub Actions', 'verify, e2e, deploy dev'),
         ],
         constraints: ['REST, phiên bản qua URL /api/v{n}, lỗi theo RFC 7807, OpenAPI', 'Dữ liệu học sinh lưu tại Việt Nam', 'Module NestJS tự đăng ký, không import chéo module', 'pnpm workspace, không dùng npm/yarn'],
       },

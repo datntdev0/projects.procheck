@@ -60,13 +60,12 @@ PC.screen('scaffolding', {
     .dec-pick small { color: var(--fg-subtle); font-weight: 400; font-size: var(--text-xs); margin-left: 6px; }
     .dec-alt { margin-top: 2px; font-size: var(--text-xs); color: var(--fg-subtle); }
 
-    .gl-head { padding: 12px 0 4px; font-size: var(--text-sm); font-weight: var(--weight-semibold); color: var(--fg-strong); }
-    .gl-row { display: grid; grid-template-columns: minmax(140px, 220px) minmax(0, 1fr); gap: var(--space-3); align-items: baseline; padding: 7px 0; border-top: 1px solid var(--border-subtle); font-size: var(--text-sm); }
-    .gl-row .nm { font-family: var(--font-mono); font-size: 12.5px; color: var(--fg-strong); font-weight: var(--weight-medium); overflow-wrap: anywhere; }
-    .gl-row .d { color: var(--fg-muted); min-width: 0; }
-    .gl-row .tg { display: block; margin-top: 1px; font-size: var(--text-xs); color: var(--fg-subtle); }
-    .gl-row .badge { margin-left: var(--space-2); }
-    @media (max-width: 700px) { .gl-row { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
+    .svc-table td { vertical-align: top; }
+    .svc-table .n { color: var(--fg-subtle); font-variant-numeric: tabular-nums; }
+    .svc-table .cat { color: var(--fg-strong); font-weight: var(--weight-medium); }
+    .svc-table .meta { display: block; margin-top: 2px; font-size: var(--text-xs); color: var(--fg-subtle); }
+    .cb-tree { margin: 0; max-height: none; }
+    .cb-tree .cm { color: var(--fg-subtle); }
     .hist { display: flex; gap: 10px; align-items: flex-start; padding: 7px 0; font-size: var(--text-sm); }
     .hist + .hist { border-top: 1px solid var(--border-subtle); }
     .hist .v { font-family: var(--font-mono); font-size: 11.5px; color: var(--fg-muted); width: 26px; flex-shrink: 0; padding-top: 1px; }
@@ -592,12 +591,36 @@ PC.screen('scaffolding', {
       return `<section class="card"><div class="ph"><i data-lucide="list-checks" class="icon-sm text-subtle"></i><h4>${L2('Decisions you made', 'Quyết định của bạn')}</h4><span class="text-xs text-subtle">${list.length}</span></div>
         <ul class="dec-list">${list.map(decisionItemHTML).join('')}</ul></section>`;
     }
-    const STATE_LABEL = { existing: () => L2('Existing', 'Có sẵn'), new: () => L2('New', 'Mới') };
-    function groupRowHTML(r) {
-      const tag = r.tech ? `<span class="tg">${esc(r.tech)}</span>` : r.state ? `<span class="badge ${r.state === 'new' ? 'badge-success' : 'badge-outline'}">${STATE_LABEL[r.state]()}</span>` : '';
-      return `<div class="gl-row"><span class="nm">${esc(r.name)}</span><span class="d">${esc(r.d)}${tag}</span></div>`;
+    const STATE_LABEL = { existing: () => L2('existing', 'có sẵn'), new: () => L2('new', 'mới') };
+    const serviceRowHTML = (r, i) => `<tr><td class="n">${i + 1}</td><td class="cat">${esc(r.catalog)}</td><td>${esc(r.description)}<span class="meta"><code>${esc(r.service)}</code> · ${esc(r.tech)}</span></td></tr>`;
+    function servicesTableHTML(rows) {
+      return `<div class="table-wrap"><table class="table svc-table"><thead><tr><th style="width:44px">#</th><th style="width:200px">Catalog</th><th>${L2('Description', 'Mô tả')}</th></tr></thead>
+        <tbody>${rows.map(serviceRowHTML).join('')}</tbody></table></div>`;
     }
-    const groupedListHTML = groups => groups.map(g => `<div class="gl-head">${esc(g.title)}</div>${g.rows.map(groupRowHTML).join('')}`).join('');
+    function insertPath(root, row) {
+      const node = row.path.replace(/\/$/, '').split('/').reduce((at, part) => {
+        if (!at.kids.has(part)) at.kids.set(part, { kids: new Map() });
+        return at.kids.get(part);
+      }, root);
+      node.row = row;
+      return root;
+    }
+    function treeLines(node, prefix, out) {
+      const kids = [...node.kids];
+      kids.forEach(([name, child], i) => {
+        const last = i === kids.length - 1;
+        out.push({ label: `${prefix}${last ? '└── ' : '├── '}${name}/`, row: child.row });
+        treeLines(child, prefix + (last ? '    ' : '│   '), out);
+      });
+      return out;
+    }
+    const dirComment = r => [r.description, r.stack, r.state && STATE_LABEL[r.state]()].filter(Boolean).join(' · ');
+    function codebaseTreeHTML(rows) {
+      const lines = treeLines(rows.reduce(insertPath, { kids: new Map() }), '', [{ label: '.' }]);
+      const width = Math.max(...lines.map(l => l.label.length)) + 2;
+      const text = lines.map(l => esc(l.label) + (l.row ? ' '.repeat(width - l.label.length) + `<span class="cm"># ${esc(dirComment(l.row))}</span>` : ''));
+      return `<pre class="code cb-tree">${text.join('\n')}</pre>`;
+    }
     function docHTML() {
       const g = D.design, ok = ST.design === 'approved';
       const open = `<a class="btn btn-ghost btn-sm" href="#/artifacts?p=${P.id}"><i data-lucide="arrow-up-right"></i>${L2('Open', 'Mở')}</a>`;
@@ -606,8 +629,8 @@ PC.screen('scaffolding', {
       return `<section class="card"><div class="ph"><i data-lucide="network" class="icon-sm text-subtle"></i><h4>2.architecture-overview.md</h4>
           <span class="badge ${ok ? 'badge-success' : 'badge-warning'}">Version: ${ok ? 'Approved' : 'Draft'}</span><span class="text-xs text-subtle">${g.ver || ''} · ${L2('Document language', 'Ngôn ngữ tài liệu')}: ${D.lang}</span><div class="acts">${acts}</div></div>
         <div class="ps"><h5>${L2('Context', 'Bối cảnh')}</h5><p class="text-sm" style="margin:0">${esc(g.context)}</p></div>
-        <div class="ps"><h5>${L2('Services · by bounded context', 'Service · theo bounded context')}</h5>${groupedListHTML(g.services)}</div>
-        <div class="ps"><h5>${L2('Codebase · by tech stack', 'Codebase · theo tech stack')}</h5>${groupedListHTML(g.codebase)}</div>
+        <div class="ps"><h5>${L2('Services · by bounded context', 'Service · theo bounded context')}</h5>${servicesTableHTML(g.services)}</div>
+        <div class="ps"><h5>${L2('Codebase · directory tree', 'Codebase · cây thư mục')}</h5>${codebaseTreeHTML(g.codebase)}</div>
         <div class="ps"><h5>${L2('Constraints', 'Ràng buộc')}</h5><ul class="bul">${g.constraints.map(c => `<li>${esc(c)}</li>`).join('')}</ul></div>
         ${history}</section>`;
     }
