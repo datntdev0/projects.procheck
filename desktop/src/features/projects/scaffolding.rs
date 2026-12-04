@@ -4,6 +4,7 @@
 //! The document stages (Design, Plan) each run one agent session that writes their document into
 //! `artifacts\scaffolding\`; the user reviews and approves it to move on.
 pub mod build;
+pub mod design;
 pub mod environment;
 pub mod inputs;
 pub mod plan;
@@ -26,6 +27,7 @@ use crate::agents::AgentId;
 use crate::features::chats::runner::ChatRunError;
 use crate::features::chats::store::ChatStoreError;
 use crate::infra::storage::StorageError;
+use design::Design;
 use environment::ToolCheck;
 use inputs::InputCandidate;
 use plan::{Plan, PlanIssue};
@@ -136,6 +138,8 @@ pub struct ScaffoldingView {
     pub candidates: Vec<InputCandidate>,
     pub target: Option<Target>,
     pub plan: Option<PlanView>,
+    pub design: Option<Design>,
+    pub diagram: Option<String>,
     pub environment: Vec<ToolCheck>,
     pub handoff: Option<Handoff>,
 }
@@ -275,6 +279,8 @@ pub fn view(registry: &ProjectRegistry, id: &str, running: &[String]) -> Result<
             candidates: Vec::new(),
             target: None,
             plan: None,
+            design: None,
+            diagram: None,
             environment: Vec::new(),
             handoff: None,
         });
@@ -292,6 +298,8 @@ pub fn view(registry: &ProjectRegistry, id: &str, running: &[String]) -> Result<
         stages,
         candidates: inputs::candidates(&loaded)?,
         plan: read_plan(&loaded)?.map(|plan| PlanView { issues: plan::validate(&plan), plan }),
+        design: read_design(&loaded),
+        diagram: design::read_diagram(&plan_dir(&loaded)),
         target: state.target,
         environment: state.environment,
         handoff: state.handoff,
@@ -359,12 +367,28 @@ fn access(phase: ProjectPhase, prerequisites: &[Prerequisite]) -> Access {
     }
 }
 
+/// The folder the user opens from the page: the build worktree while it exists, else the target repository, else the project.
+pub fn workspace_folder(registry: &ProjectRegistry, id: &str) -> Result<std::path::PathBuf, ScaffoldingError> {
+    let loaded = artifacts::load(registry, id)?;
+    let target = state::read(&loaded.dirs)?.target;
+    let mut candidates = target.iter().flat_map(|t| [std::path::PathBuf::from(&t.worktree), std::path::PathBuf::from(&t.path)]);
+    Ok(candidates.find(|path| path.is_dir()).unwrap_or(loaded.dirs.root))
+}
+
 pub fn plan_dir(loaded: &Loaded) -> std::path::PathBuf {
     loaded.dirs.root.join(SCAFFOLDING_DIR)
 }
 
 pub fn read_plan(loaded: &Loaded) -> Result<Option<Plan>, StorageError> {
     plan::read(&plan_dir(loaded))
+}
+
+/// The design the Design stage's agent wrote; one it wrote badly is shown as none, the document still is.
+fn read_design(loaded: &Loaded) -> Option<Design> {
+    design::read(&plan_dir(loaded)).unwrap_or_else(|e| {
+        log::warn!("could not read {}: {e}", design::DESIGN_FILE);
+        None
+    })
 }
 
 /// The version of the stage's document: the commits that touched it.

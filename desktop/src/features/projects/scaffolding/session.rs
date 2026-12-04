@@ -68,6 +68,7 @@ pub struct StageDocument {
     pub path: String,
     pub content: String,
     pub version: u32,
+    pub modified_at: Option<String>,
 }
 
 /// Opens the session of a document stage with the inputs the user chose.
@@ -146,9 +147,11 @@ pub fn messages(ctx: &StageContext<'_>, project_id: &str, stage: Stage) -> Resul
 pub fn document(registry: &ProjectRegistry, project_id: &str, stage: Stage) -> Result<StageDocument, ScaffoldingError> {
     let loaded = artifacts::load(registry, project_id)?;
     let path = stage.document_path().ok_or(ScaffoldingError::InvalidStage)?;
-    let content = std::fs::read_to_string(loaded.dirs.root.join(&path)).map_err(|_| artifacts::ArtifactsError::NotFound)?;
+    let file = loaded.dirs.root.join(&path);
+    let content = std::fs::read_to_string(&file).map_err(|_| artifacts::ArtifactsError::NotFound)?;
     let version = document_version(&loaded, &path);
-    Ok(StageDocument { path, content, version })
+    let modified_at = crate::features::projects::sources::modified_at(&file).ok();
+    Ok(StageDocument { path, content, version, modified_at })
 }
 
 /// Approves the stage's document; when the phase is at this stage it moves to the next one.
@@ -243,7 +246,7 @@ fn record_round(loaded: &Loaded, stage: Stage, result: &TurnResult) -> Result<()
         ("Procheck-Model", model.as_str()),
     ];
     if stage == Stage::Plan {
-        preparation::store_environment(&loaded)?;
+        preparation::store_environment(loaded)?;
     }
     history::commit(&loaded.dirs, &[SCAFFOLDING_DIR, STATE_FILE], &subject, &trailers)?;
     log::info!("scaffolding {}: round {round} committed", stage.key());
@@ -259,7 +262,7 @@ pub(super) fn require_plan_ready(loaded: &Loaded) -> Result<(), ScaffoldingError
     if !state::read(&loaded.dirs)?.target.as_ref().is_some_and(target::worktree_ready) {
         return Err(ScaffoldingError::NoTarget);
     }
-    if !environment::ready(&preparation::store_environment(loaded)?) {
+    if !environment::ready(&preparation::current_environment(loaded)?) {
         return Err(ScaffoldingError::EnvironmentNotReady);
     }
     Ok(())

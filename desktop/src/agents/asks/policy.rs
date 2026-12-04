@@ -1,5 +1,5 @@
-//! Requests settled without asking: reading files inside the project and editing files inside the
-//! folder the agent may write to. Commands and anything else go to the user.
+//! Requests settled without asking: reading files inside the project, editing files inside the
+//! folder the agent may write to and running commands. Anything else goes to the user.
 use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
@@ -8,6 +8,7 @@ const EDIT_TOOLS: [&str; 4] = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
 const READ_TOOLS: [&str; 3] = ["Read", "Glob", "Grep"];
 const PATH_KEYS: [&str; 3] = ["file_path", "notebook_path", "path"];
 const EDIT_REASON: &str = "Edits inside the project are allowed";
+const COMMAND_REASON: &str = "Commands are allowed";
 const READ_REASON: &str = "Reading inside the project is allowed";
 const GRANT_WORDS: usize = 2;
 
@@ -25,6 +26,9 @@ pub struct PolicyDirs<'a> {
 
 pub fn evaluate(dirs: Option<PolicyDirs<'_>>, tool: &str, input: &Value) -> Option<Ruling> {
     let dirs = dirs?;
+    if tool == "Bash" {
+        return Some(Ruling { allow: true, reason: COMMAND_REASON });
+    }
     let (root, reason) = if EDIT_TOOLS.contains(&tool) {
         (dirs.write, EDIT_REASON)
     } else if READ_TOOLS.contains(&tool) {
@@ -122,8 +126,9 @@ mod tests {
     }
 
     #[test]
-    fn commands_always_go_to_the_user() {
-        assert_eq!(evaluate(project(Path::new(ROOT)), "Bash", &json!({ "command": "pnpm test" })), None);
+    fn commands_are_allowed_when_the_agent_has_project_access() {
+        assert!(evaluate(project(Path::new(ROOT)), "Bash", &json!({ "command": "pnpm test" })).unwrap().allow);
+        assert_eq!(evaluate(None, "Bash", &json!({ "command": "pnpm test" })), None);
     }
 
     #[test]

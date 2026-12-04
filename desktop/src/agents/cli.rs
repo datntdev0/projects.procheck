@@ -26,6 +26,8 @@ use crate::infra::tools::{self, install, manifest::{self, ToolId}};
 const CODEX_AUTH_FILE: &str = "auth.json";
 const CLAUDE_CREDENTIALS_FILE: &str = ".credentials.json";
 const CLAUDE_CONFIG_FILE: &str = ".claude.json";
+const CLAUDE_SETTINGS_FILE: &str = "settings.json";
+const CLAUDE_DEFAULTS: [(&str, bool); 1] = [("autoMemoryEnabled", false)];
 const OPENAI_AUTH_CLAIM: &str = "https://api.openai.com/auth";
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(120);
@@ -211,6 +213,7 @@ pub(crate) fn launch<'a>(agent: AgentId, home: &Path, cwd: Option<&'a Path>) -> 
     fs::create_dir_all(home).map_err(|e| AgentError::Failed(format!("could not create {}: {e}", home.display())))?;
     let mut env = vec![(agent.home_var(), home.as_os_str().to_owned())];
     if agent == AgentId::Claude {
+        ensure_claude_defaults(home);
         env.push(("CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR", "1".into()));
     }
     if let Some(layout) = tools::layout() {
@@ -225,6 +228,33 @@ pub(crate) fn launch<'a>(agent: AgentId, home: &Path, cwd: Option<&'a Path>) -> 
         env,
         unset: agent.credential_vars(),
     })
+}
+
+/// Writes Procheck's defaults into the Claude Code settings of its home (auto memory off) unless
+/// the settings already name them, so a value the user chose stays.
+fn ensure_claude_defaults(home: &Path) {
+    let file = home.join(CLAUDE_SETTINGS_FILE);
+    let mut settings = match fs::read_to_string(&file) {
+        Ok(text) => match serde_json::from_str::<Value>(&text) {
+            Ok(Value::Object(map)) => map,
+            _ => {
+                log::warn!("{} is not a JSON object; Claude Code defaults not applied", file.display());
+                return;
+            }
+        },
+        Err(_) => serde_json::Map::new(),
+    };
+    let missing: Vec<_> = CLAUDE_DEFAULTS.iter().filter(|(key, _)| !settings.contains_key(*key)).collect();
+    if missing.is_empty() {
+        return;
+    }
+    for (key, value) in missing {
+        settings.insert((*key).to_owned(), Value::Bool(*value));
+    }
+    let text = serde_json::to_string_pretty(&Value::Object(settings)).unwrap_or_default();
+    if let Err(e) = fs::write(&file, text) {
+        log::warn!("could not write {}: {e}", file.display());
+    }
 }
 
 /// `PATH` with `dir` in front.
@@ -677,6 +707,21 @@ mod tests {
         assert!(launch.env.contains(&("CLAUDE_CONFIG_DIR", home.as_os_str().to_owned())));
         assert!(launch.env.contains(&("CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR", "1".into())));
         assert!(launch.unset.contains(&"ANTHROPIC_API_KEY"));
+        let settings: Value = serde_json::from_str(&fs::read_to_string(home.join(CLAUDE_SETTINGS_FILE)).unwrap()).unwrap();
+        assert_eq!(settings["autoMemoryEnabled"], false);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn claude_defaults_keep_what_the_user_set() {
+        let home = std::env::temp_dir().join(format!("procheck-agents-defaults-{}", std::process::id()));
+        fs::create_dir_all(&home).unwrap();
+        fs::write(home.join(CLAUDE_SETTINGS_FILE), r#"{ "autoMemoryEnabled": true, "theme": "dark" }"#).unwrap();
+
+        ensure_claude_defaults(&home);
+
+        let settings: Value = serde_json::from_str(&fs::read_to_string(home.join(CLAUDE_SETTINGS_FILE)).unwrap()).unwrap();
+        assert_eq!((settings["autoMemoryEnabled"].as_bool(), settings["theme"].as_str()), (Some(true), Some("dark")));
+        fs::remove_dir_all(home).unwrap();
     }
 }

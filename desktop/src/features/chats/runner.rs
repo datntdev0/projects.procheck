@@ -483,8 +483,8 @@ mod tests {
     );
 
     const ASK: &str = concat!(
-        r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu-1","name":"Bash","input":{"command":"pnpm test"}}]}}"#, "\r\n",
-        r#"{"type":"control_request","request_id":"perm-1","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"tu-1","input":{"command":"pnpm test"}}}"#, "\r\n",
+        r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu-1","name":"WebFetch","input":{"url":"https://example.com/tests"}}]}}"#, "\r\n",
+        r#"{"type":"control_request","request_id":"perm-1","request":{"subtype":"can_use_tool","tool_name":"WebFetch","tool_use_id":"tu-1","input":{"url":"https://example.com/tests"}}}"#, "\r\n",
     );
 
     const AFTER_ASK: &str = concat!(
@@ -620,7 +620,7 @@ Send-Lines 'claude.jsonl'
     }
 
     #[test]
-    fn a_command_waits_for_the_user_and_its_answer_reaches_the_cli() {
+    fn a_request_outside_the_policy_waits_for_the_user_and_its_answer_reaches_the_cli() {
         let fx = Fixture::new("ask");
         let bin = fx.fake_host(AFTER_ASK, Some(ASK));
         let mut ctx = fx.context(Some(bin));

@@ -15,6 +15,8 @@ const TEMPLATE_VI: &str = include_str!("../../../../resources/prompts/scaffoldin
 const TEMPLATE_EN: &str = include_str!("../../../../resources/prompts/scaffolding-stage.en.md");
 const PLAN_VI: &str = include_str!("../../../../resources/prompts/scaffolding-plan.vi.md");
 const PLAN_EN: &str = include_str!("../../../../resources/prompts/scaffolding-plan.en.md");
+const DESIGN_VI: &str = include_str!("../../../../resources/prompts/scaffolding-design.vi.md");
+const DESIGN_EN: &str = include_str!("../../../../resources/prompts/scaffolding-design.en.md");
 const BUILD_VI: &str = include_str!("../../../../resources/prompts/scaffolding-build.vi.md");
 const BUILD_EN: &str = include_str!("../../../../resources/prompts/scaffolding-build.en.md");
 const VERIFY_VI: &str = include_str!("../../../../resources/prompts/scaffolding-verify.vi.md");
@@ -55,15 +57,13 @@ pub struct KickoffInput<'a> {
 }
 
 pub fn kickoff(input: &KickoffInput<'_>) -> String {
-    let (words, template, plan) = match input.language {
-        DocumentLanguage::Vi => (&VI, TEMPLATE_VI, PLAN_VI),
-        DocumentLanguage::En => (&EN, TEMPLATE_EN, PLAN_EN),
+    let (words, template, plan, design) = match input.language {
+        DocumentLanguage::Vi => (&VI, TEMPLATE_VI, PLAN_VI, DESIGN_VI),
+        DocumentLanguage::En => (&EN, TEMPLATE_EN, PLAN_EN, DESIGN_EN),
     };
     let extra = match (input.stage, input.target) {
-        (Stage::Plan, Some(target)) => {
-            let section = fill(plan, &[("worktree", &target.worktree), ("branch", &target.branch), ("base", &target.base)]);
-            format!("{}\n\n", section.trim_end())
-        }
+        (Stage::Plan, Some(target)) => section(&fill(plan, &[("worktree", &target.worktree), ("branch", &target.branch), ("base", &target.base)])),
+        (Stage::Design, _) => section(design),
         _ => String::new(),
     };
     let customization = input.phase.stages.iter().find(|s| s.id == input.stage.key());
@@ -128,6 +128,10 @@ pub fn resume(language: DocumentLanguage, project_dir: &Path) -> String {
     fill(template.trim(), &[("plan_file", &plan_file(project_dir))])
 }
 
+fn section(text: &str) -> String {
+    format!("{}\n\n", text.trim_end())
+}
+
 fn plan_file(project_dir: &Path) -> String {
     absolute(project_dir, &format!("{}/{PLAN_FILE}", super::SCAFFOLDING_DIR))
 }
@@ -168,6 +172,8 @@ mod tests {
         assert!(prompt.contains("- artifacts/initial/scope/scope.md\n- sources/brief.md"));
         assert!(!prompt.contains("{client}"));
         assert!(!prompt.contains("{extra}") && !prompt.contains("plan.json"));
+        assert!(prompt.contains("artifacts/scaffolding/design.json") && prompt.contains("\"notChosen\""));
+        assert!(prompt.contains("artifacts/scaffolding/component-diagram.svg") && prompt.contains("#006AFE"));
     }
 
     #[test]

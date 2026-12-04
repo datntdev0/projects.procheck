@@ -19,12 +19,14 @@ pub struct InputCandidate {
     pub path: String,
     pub kind: InputKind,
     pub approved: bool,
+    pub version: u32,
 }
 
 pub fn candidates(loaded: &Loaded) -> Result<Vec<InputCandidate>, ArtifactsError> {
     let initial = loaded.settings.as_ref().and_then(|s| s.customization.as_ref()).map(|c| &c.phases.initial);
     let artifacts = catalog::files(&loaded.dirs, initial)?.into_iter().map(|file| InputCandidate {
         approved: file.status == ReviewStatus::Approved,
+        version: file.version,
         path: file.path,
         kind: InputKind::Artifact,
     });
@@ -32,6 +34,7 @@ pub fn candidates(loaded: &Loaded) -> Result<Vec<InputCandidate>, ArtifactsError
         path: format!("sources/{}", source.path),
         kind: InputKind::Source,
         approved: false,
+        version: 0,
     });
     Ok(artifacts.chain(sources).collect())
 }
@@ -50,7 +53,7 @@ mod tests {
     use super::*;
 
     fn candidate(path: &str, kind: InputKind) -> InputCandidate {
-        InputCandidate { path: path.into(), kind, approved: false }
+        InputCandidate { path: path.into(), kind, approved: false, version: 0 }
     }
 
     #[test]

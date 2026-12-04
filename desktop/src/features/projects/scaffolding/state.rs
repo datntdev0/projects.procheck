@@ -17,6 +17,8 @@ pub struct State {
     pub stages: BTreeMap<Stage, StageRecord>,
     pub target: Option<Target>,
     pub environment: Vec<ToolCheck>,
+    /// Tools the user confirmed by hand on the environment check.
+    pub confirmed_tools: Vec<String>,
     pub handoff: Option<Handoff>,
 }
 

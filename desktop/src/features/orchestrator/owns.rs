@@ -1,7 +1,7 @@
 //! Requests of a run's agents settled without the user: reading in the worktree, editing below the
-//! paths the agent owns and running build or test commands are allowed; editing anything else and
-//! git commands that change the repository are denied with the reason, so the agent changes course.
-//! Everything else goes to the user.
+//! paths the agent owns and running commands are allowed; editing anything else and git commands
+//! that change the repository are denied with the reason, so the agent changes course. Everything
+//! else goes to the user.
 use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
@@ -9,17 +9,13 @@ use serde_json::Value;
 const EDIT_TOOLS: [&str; 4] = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
 const READ_TOOLS: [&str; 3] = ["Read", "Glob", "Grep"];
 const PATH_KEYS: [&str; 3] = ["file_path", "notebook_path", "path"];
-const BUILD_COMMANDS: [&str; 17] = [
-    "npm", "npx", "pnpm", "yarn", "node", "mvn", "mvnw", "./mvnw", "gradle", "gradlew", "./gradlew", "dotnet", "cargo", "go", "pytest", "tsc", "make",
-];
 const GIT_WRITES: [&str; 17] = [
     "add", "commit", "push", "pull", "reset", "checkout", "switch", "merge", "rebase", "stash", "tag", "branch", "restore", "clean", "worktree", "cherry-pick", "revert",
 ];
-const CHAINING: [&str; 6] = ["&&", "||", ";", "|", ">", "`"];
 
 pub const READ_REASON: &str = "Reading inside the worktree and the approved documents is allowed";
 pub const EDIT_REASON: &str = "Edits below the paths the agent owns are allowed";
-pub const BUILD_REASON: &str = "Build and test commands in the worktree are allowed";
+pub const COMMAND_REASON: &str = "Commands in the worktree are allowed";
 pub const GIT_DENIED: &str = "Procheck commits each task for you. Do not run git commands that change the repository.";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -68,13 +64,9 @@ fn may_read(worktree: &Path, readable: &[PathBuf], target: &str) -> bool {
 }
 
 fn command_ruling(command: &str) -> Option<Ruling> {
-    let mut words = command.split_whitespace();
-    let first = words.next()?.to_lowercase();
-    if first == "git" && words.next().is_some_and(|w| GIT_WRITES.contains(&w.to_lowercase().as_str())) {
-        return Some(Ruling::deny(GIT_DENIED.to_owned()));
-    }
-    let chained = CHAINING.iter().any(|c| command.contains(c));
-    (BUILD_COMMANDS.contains(&first.as_str()) && !chained).then(|| Ruling::allow(BUILD_REASON))
+    let words: Vec<String> = command.split_whitespace().map(str::to_lowercase).collect();
+    let writes_git = words.windows(2).any(|pair| pair[0] == "git" && GIT_WRITES.contains(&pair[1].as_str()));
+    Some(if writes_git { Ruling::deny(GIT_DENIED.to_owned()) } else { Ruling::allow(COMMAND_REASON) })
 }
 
 fn edit_denied(owns: &[String]) -> String {
@@ -136,12 +128,12 @@ mod tests {
     }
 
     #[test]
-    fn git_writes_are_denied_and_build_commands_allowed() {
+    fn git_writes_are_denied_and_other_commands_allowed() {
         assert!(!evaluate(worktree(), &[], &owns(), "Bash", &json!({ "command": "git commit -m x" })).unwrap().allow);
+        assert!(!evaluate(worktree(), &[], &owns(), "Bash", &json!({ "command": "pnpm test && git push" })).unwrap().allow);
         assert!(evaluate(worktree(), &[], &owns(), "Bash", &json!({ "command": "pnpm test --filter web" })).unwrap().allow);
-        assert_eq!(evaluate(worktree(), &[], &owns(), "Bash", &json!({ "command": "pnpm test && rm -rf /" })), None);
-        assert_eq!(evaluate(worktree(), &[], &owns(), "Bash", &json!({ "command": "curl example.com" })), None);
-        assert_eq!(evaluate(worktree(), &[], &owns(), "Bash", &json!({ "command": "git status" })), None);
+        assert!(evaluate(worktree(), &[], &owns(), "Bash", &json!({ "command": "curl example.com" })).unwrap().allow);
+        assert!(evaluate(worktree(), &[], &owns(), "Bash", &json!({ "command": "git status" })).unwrap().allow);
     }
 
     #[test]

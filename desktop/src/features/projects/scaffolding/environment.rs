@@ -1,6 +1,7 @@
-//! The tools the plan needs on this PC. The agent only names them with a lowest version; Procheck
-//! runs its own version command for each known tool and compares, so the result never comes from
-//! the agent. A tool Procheck does not know is reported as `unknown` for the user to check.
+//! The tools the plan needs on this PC. The plan names them with a lowest version. Procheck runs
+//! its own version command for each known tool, or takes the versions an agent found when the user
+//! asks it to check again; either way Procheck compares the versions itself. A tool nobody could
+//! check is `unknown`, and the user may confirm a tool by hand (`manual`).
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -39,6 +40,7 @@ pub enum ToolStatus {
     Missing,
     Outdated,
     Unknown,
+    Manual,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,9 +56,68 @@ pub fn check(requirements: &[Requirement]) -> Vec<ToolCheck> {
     requirements.iter().map(check_one).collect()
 }
 
-/// Every tool is there in a recent enough version, or one Procheck cannot check.
+/// What an agent found for one tool: its version, or `None` when the tool is not installed.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Report {
+    pub tool: String,
+    pub installed: Option<String>,
+}
+
+/// Every tool is there in a recent enough version, confirmed by the user, or one nobody can check.
 pub fn ready(checks: &[ToolCheck]) -> bool {
-    checks.iter().all(|c| matches!(c.status, ToolStatus::Ok | ToolStatus::Unknown))
+    checks.iter().all(|c| matches!(c.status, ToolStatus::Ok | ToolStatus::Unknown | ToolStatus::Manual))
+}
+
+/// The checks with the tools the user confirmed by hand marked `manual`, unless they are fine anyway.
+pub fn with_confirmed(checks: Vec<ToolCheck>, confirmed: &[String]) -> Vec<ToolCheck> {
+    checks
+        .into_iter()
+        .map(|check| {
+            let named = confirmed.iter().any(|tool| same_tool(tool, &check.tool));
+            let status = match check.status {
+                ToolStatus::Ok => ToolStatus::Ok,
+                _ if named => ToolStatus::Manual,
+                ToolStatus::Manual => ToolStatus::Unknown,
+                other => other,
+            };
+            ToolCheck { status, ..check }
+        })
+        .collect()
+}
+
+/// The checks from what an agent reported; a tool it did not report is `unknown`.
+pub fn from_reports(requirements: &[Requirement], reports: &[Report]) -> Vec<ToolCheck> {
+    requirements
+        .iter()
+        .map(|requirement| {
+            let required = requirement.min_version.clone().filter(|v| !v.trim().is_empty());
+            let report = reports.iter().find(|r| same_tool(&r.tool, &requirement.tool));
+            let installed = report.and_then(|r| r.installed.as_deref()).and_then(version_in);
+            let status = match (report, &installed) {
+                (None, _) => ToolStatus::Unknown,
+                (Some(_), None) => ToolStatus::Missing,
+                (Some(_), Some(version)) => rated(version, required.as_deref()),
+            };
+            ToolCheck { tool: requirement.tool.clone(), required, installed, status }
+        })
+        .collect()
+}
+
+/// The last JSON array of reports in an agent's answer.
+pub fn parse_reports(text: &str) -> Option<Vec<Report>> {
+    let end = text.rfind(']')?;
+    text[..end].rmatch_indices('[').find_map(|(start, _)| serde_json::from_str(&text[start..=end]).ok())
+}
+
+fn same_tool(a: &str, b: &str) -> bool {
+    a.trim().eq_ignore_ascii_case(b.trim())
+}
+
+fn rated(version: &str, required: Option<&str>) -> ToolStatus {
+    match required {
+        Some(min) if !at_least(version, min) => ToolStatus::Outdated,
+        _ => ToolStatus::Ok,
+    }
 }
 
 fn check_one(requirement: &Requirement) -> ToolCheck {
@@ -66,10 +127,7 @@ fn check_one(requirement: &Requirement) -> ToolCheck {
     let status = match &installed {
         None => ToolStatus::Unknown,
         Some(None) => ToolStatus::Missing,
-        Some(Some(version)) => match &required {
-            Some(min) if !at_least(version, min) => ToolStatus::Outdated,
-            _ => ToolStatus::Ok,
-        },
+        Some(Some(version)) => rated(version, required.as_deref()),
     };
     ToolCheck {
         tool: requirement.tool.clone(),
@@ -123,6 +181,26 @@ mod tests {
         assert_eq!(checks[0].status, ToolStatus::Unknown);
         assert!(ready(&checks));
         let missing = ToolCheck { tool: "node".into(), required: None, installed: None, status: ToolStatus::Missing };
-        assert!(!ready(&[missing]));
+        assert!(!ready(std::slice::from_ref(&missing)));
+        let confirmed = with_confirmed(vec![missing], &["Node".to_owned()]);
+        assert_eq!(confirmed[0].status, ToolStatus::Manual);
+        assert!(ready(&confirmed));
+        assert_eq!(with_confirmed(confirmed, &[])[0].status, ToolStatus::Unknown);
+    }
+
+    #[test]
+    fn agent_reports_are_read_from_its_answer_and_rated_by_procheck() {
+        let answer = "I checked every tool.\n```json\n[{\"tool\": \"Bazel\", \"installed\": \"bazel 7.4.1\"}, {\"tool\": \"node\", \"installed\": null}]\n```";
+        let reports = parse_reports(answer).unwrap();
+        let requirements = [
+            Requirement { tool: "bazel".into(), min_version: Some("8".into()) },
+            Requirement { tool: "Node".into(), min_version: None },
+            Requirement { tool: "go".into(), min_version: None },
+        ];
+        let checks = from_reports(&requirements, &reports);
+        assert_eq!((checks[0].installed.as_deref(), checks[0].status), (Some("7.4.1"), ToolStatus::Outdated));
+        assert_eq!(checks[1].status, ToolStatus::Missing);
+        assert_eq!(checks[2].status, ToolStatus::Unknown);
+        assert_eq!(parse_reports("no json here"), None);
     }
 }

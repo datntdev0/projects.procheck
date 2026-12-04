@@ -139,7 +139,11 @@ pub fn projects_reveal<R: Runtime>(app: AppHandle<R>, registry: State<'_, Projec
 #[tauri::command]
 pub async fn projects_open_in_vscode<R: Runtime>(app: AppHandle<R>, registry: State<'_, ProjectRegistry>, id: String) -> CommandResult<()> {
     let project = edit::ready(&registry, &id)?;
-    let folder = PathBuf::from(project.manifest.repository.unwrap_or(project.entry.dir));
+    open_in_vscode(&app, PathBuf::from(project.manifest.repository.unwrap_or(project.entry.dir))).await
+}
+
+/// Opens `folder` in VS Code through its `code` command, or else through the URL VS Code registers with the OS.
+pub(super) async fn open_in_vscode<R: Runtime>(app: &AppHandle<R>, folder: PathBuf) -> CommandResult<()> {
     let url = vscode::protocol_url(&folder);
     let launched = blocking(move || vscode::open_with_cli(&folder))
         .await?

@@ -10,6 +10,7 @@ use tauri::{AppHandle, Manager, Runtime};
 
 use super::{CommandError, CommandResult, blocking};
 use super::orchestrator::notifier;
+use super::projects::open_in_vscode;
 use crate::agents::asks::AskBroker;
 use crate::agents::cli::AgentId;
 use crate::features::orchestrator::Orchestrator;
@@ -21,6 +22,7 @@ use crate::features::chats::ChatMessage;
 use crate::features::chats::runner::{ChatEvent, ChatRuns, TurnResult};
 use crate::features::projects::registry::ProjectRegistry;
 use crate::features::projects::scaffolding::preparation;
+use crate::features::projects::terminal;
 use crate::features::projects::scaffolding::session::{self, SessionStores, StageContext, StageDocument};
 use crate::features::projects::scaffolding::{self, ScaffoldingError, ScaffoldingView, Stage};
 use crate::features::settings::SettingsStore;
@@ -96,7 +98,16 @@ pub async fn projects_scaffolding_target<R: Runtime>(app: AppHandle<R>, id: Stri
 #[tauri::command]
 pub async fn projects_scaffolding_recheck<R: Runtime>(app: AppHandle<R>, id: String) -> CommandResult<ScaffoldingView> {
     blocking(move || {
-        preparation::recheck(&app.state::<ProjectRegistry>(), &id)?;
+        with_context(&app, |ctx| preparation::recheck_with_agent(ctx, &id))?;
+        view(&app, &id)
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn projects_scaffolding_confirm_tool<R: Runtime>(app: AppHandle<R>, id: String, tool: String, confirmed: bool) -> CommandResult<ScaffoldingView> {
+    blocking(move || {
+        preparation::confirm_tool(&app.state::<ProjectRegistry>(), &id, &tool, confirmed)?;
         view(&app, &id)
     })
     .await?
@@ -119,6 +130,24 @@ pub async fn projects_scaffolding_finish<R: Runtime>(app: AppHandle<R>, id: Stri
         view(&app, &id)
     })
     .await?
+}
+
+/// Opens a terminal on the scaffold: the build worktree, else the target repository, else the project.
+#[tauri::command]
+pub async fn projects_scaffolding_open_terminal<R: Runtime>(app: AppHandle<R>, id: String) -> CommandResult<()> {
+    blocking(move || {
+        let folder = scaffolding::workspace_folder(&app.state::<ProjectRegistry>(), &id)?;
+        terminal::open(&folder).map_err(|e| CommandError::new("terminal", e))
+    })
+    .await?
+}
+
+/// Opens the scaffold in VS Code: the build worktree, else the target repository, else the project.
+#[tauri::command]
+pub async fn projects_scaffolding_open_in_vscode<R: Runtime>(app: AppHandle<R>, id: String) -> CommandResult<()> {
+    let handle = app.clone();
+    let folder = blocking(move || scaffolding::workspace_folder(&handle.state::<ProjectRegistry>(), &id)).await??;
+    open_in_vscode(&app, folder).await
 }
 
 fn with_build_context<R: Runtime, T>(app: &AppHandle<R>, job: impl FnOnce(&BuildContext<'_>) -> Result<T, ScaffoldingError>) -> CommandResult<T> {

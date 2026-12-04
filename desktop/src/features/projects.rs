@@ -9,6 +9,7 @@ pub mod registry;
 pub mod repository;
 pub mod scaffolding;
 pub mod sources;
+pub mod terminal;
 pub mod vscode;
 
 use std::path::Path;
