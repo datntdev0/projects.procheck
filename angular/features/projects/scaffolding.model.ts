@@ -49,6 +49,7 @@ export interface InputCandidate {
   path: string;
   kind: 'artifact' | 'source';
   approved: boolean;
+  version: number;
 }
 
 /** Mirrors `Target` in desktop/src/features/projects/scaffolding/target.rs. */
@@ -66,7 +67,7 @@ export interface ToolCheck {
   tool: string;
   required: string | null;
   installed: string | null;
-  status: 'ok' | 'missing' | 'outdated' | 'unknown';
+  status: 'ok' | 'missing' | 'outdated' | 'unknown' | 'manual';
 }
 
 /** Mirrors `Plan` and its parts in desktop/src/features/projects/scaffolding/plan.rs. */
@@ -117,6 +118,39 @@ export interface PlanView {
   issues: PlanIssue[];
 }
 
+/** Mirrors `Design` in desktop/src/features/projects/scaffolding/design.rs. */
+export interface ScaffoldingDesign {
+  context: string;
+  services: DesignService[];
+  codebase: DesignDirectory[];
+  constraints: string[];
+  decisions: DesignDecision[];
+}
+
+export interface DesignService {
+  catalog: string;
+  service: string;
+  tech: string;
+  description: string;
+}
+
+export type DirectoryState = 'new' | 'existing' | 'changed';
+
+export interface DesignDirectory {
+  path: string;
+  stack: string;
+  description: string;
+  state: DirectoryState | null;
+}
+
+export interface DesignDecision {
+  question: string;
+  chosen: string;
+  notChosen: string[];
+  recommended: boolean;
+  round: number;
+}
+
 /** Mirrors `CommitLine` in desktop/src/features/projects/scaffolding/target.rs. */
 export interface CommitLine {
   sha: string;
@@ -145,6 +179,8 @@ export interface ScaffoldingView {
   candidates: InputCandidate[];
   target: ScaffoldingTarget | null;
   plan: PlanView | null;
+  design: ScaffoldingDesign | null;
+  diagram: string | null;
   environment: ToolCheck[];
   handoff: Handoff | null;
 }
@@ -154,6 +190,7 @@ export interface StageDocument {
   path: string;
   content: string;
   version: number;
+  modifiedAt: string | null;
 }
 
 export function isStageId(value: string | null): value is ScaffoldingStageId {

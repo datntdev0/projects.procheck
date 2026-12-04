@@ -1,43 +1,55 @@
 import type { RunEvent } from '@features/projects/build.model';
 import type { TranslationKey } from '@shared/i18n/locales/en';
 
-export interface EventLine {
-  icon: string;
-  key: TranslationKey;
+/** One line of an agent's terminal pane (`termHTML` in _proto/common/js/agents.js), with its colour class. */
+export interface TerminalLine {
+  tone: 't-info' | 't-ok' | 't-err' | 't-warn' | 't-cmd' | 't-dim' | '';
+  mark: string;
+  key: TranslationKey | null;
   params: Record<string, string | number>;
   text: string | null;
-  tone: 'ok' | 'bad' | null;
 }
 
-function line(icon: string, key: TranslationKey, params: Record<string, string | number> = {}, tone: EventLine['tone'] = null, text: string | null = null): EventLine {
-  return { icon, key, params, text, tone };
+const DETAIL_LINES = 8;
+
+function line(tone: TerminalLine['tone'], mark: string, key: TranslationKey, params: Record<string, string | number> = {}): TerminalLine {
+  return { tone, mark, key, params, text: null };
 }
 
-export function eventLine(event: RunEvent): EventLine | null {
+function detail(tone: TerminalLine['tone'], text: string | null): TerminalLine[] {
+  if (!text?.trim()) return [];
+  const lines = text.trim().split('\n');
+  const shown = lines.length > DETAIL_LINES ? [...lines.slice(0, DETAIL_LINES), '…'] : lines;
+  return [{ tone, mark: '', key: null, params: {}, text: shown.join('\n') }];
+}
+
+export function terminalLines(event: RunEvent): TerminalLine[] {
   switch (event.type) {
     case 'spawned':
-      return line('play', 'sc.bd.ev.spawned', { role: event.role, owns: event.owns.join(', ') });
+      return [line('t-dim', '●', 'sc.bd.ev.spawned', { role: event.role, owns: event.owns.join(', ') })];
     case 'prompt':
-      return line('send', 'sc.bd.ev.prompt', { by: event.by }, null, event.text);
+      return [line('t-cmd', '>', 'sc.bd.ev.prompt', { by: event.by }), ...detail('t-dim', event.text)];
     case 'tool':
-      return line('square-terminal', 'sc.bd.ev.tool', { name: event.name, path: event.path ?? '' });
+      return [line('t-info', '●', 'sc.bd.ev.tool', { name: event.name, path: event.path ?? '' })];
     case 'toolResult':
-      return event.isError ? line('circle-alert', 'sc.bd.ev.toolError', {}, 'bad') : null;
+      return event.isError ? [line('t-err', '⎿', 'sc.bd.ev.toolError')] : [];
     case 'ask':
-      return line('lock-keyhole', event.allowed ? 'sc.bd.ev.allowed' : 'sc.bd.ev.denied', { tool: event.tool, by: event.by }, event.allowed ? 'ok' : 'bad', event.reason);
+      return event.allowed
+        ? [line('t-dim', '✓', 'sc.bd.ev.allowed', { tool: event.tool, by: event.by }), ...detail('t-dim', event.reason)]
+        : [line('t-warn', '!', 'sc.bd.ev.denied', { tool: event.tool, by: event.by }), ...detail('t-dim', event.reason)];
     case 'turnEnded':
-      return line('message-square', 'sc.bd.ev.turn', {}, event.error ? 'bad' : null, event.error ?? event.text);
+      return event.error ? detail('t-err', event.error) : detail('', event.text);
     case 'verify':
-      return line('flask-conical', event.passed ? 'sc.bd.ev.verify.pass' : 'sc.bd.ev.verify.fail', { task: event.task }, event.passed ? 'ok' : 'bad', event.log);
+      return [line(event.passed ? 't-ok' : 't-err', event.passed ? '✓' : '✗', event.passed ? 'sc.bd.ev.verify.pass' : 'sc.bd.ev.verify.fail', { task: event.task }), ...detail('t-dim', event.log)];
     case 'commit':
-      return event.task === null ? line('git-branch', 'sc.bd.ev.fix', { sha: event.sha }, 'ok') : line('git-branch', 'sc.bd.ev.commit', { task: event.task, sha: event.sha }, 'ok');
+      return [event.task === null ? line('t-ok', '●', 'sc.bd.ev.fix', { sha: event.sha }) : line('t-ok', '●', 'sc.bd.ev.commit', { task: event.task, sha: event.sha })];
     case 'tick':
-      return line('check', 'sc.bd.ev.tick', { task: event.task }, 'ok');
+      return [line('t-ok', '✓', 'sc.bd.ev.tick', { task: event.task })];
     case 'dod':
-      return line('list-checks', 'sc.bd.ev.dod', { row: event.row + 1, result: event.result }, event.result === 'pass' ? 'ok' : 'bad');
+      return [line(event.result === 'pass' ? 't-ok' : 't-err', event.result === 'pass' ? '✓' : '✗', 'sc.bd.ev.dod', { row: event.row + 1, result: event.result })];
     case 'run':
-      return line('milestone', `sc.bd.status.${event.status}` as TranslationKey);
+      return [line('t-dim', '●', `sc.bd.status.${event.status}` as TranslationKey)];
     case 'state':
-      return null;
+      return [];
   }
 }

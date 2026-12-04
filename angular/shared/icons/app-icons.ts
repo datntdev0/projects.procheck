@@ -148,6 +148,17 @@ import {
   LucidePause,
   LucideWifiOff,
   LucideSkipForward,
+  LucideShieldQuestionMark,
+  LucideMaximize2,
+  LucideMinimize2,
+  LucideGitMerge,
+  LucideListTree,
+  LucideNetwork,
+  LucideMessageSquareDiff,
+  LucideFolderSymlink,
+  LucideFileCheck,
+  LucideCloudUpload,
+  LucideLibrary,
   provideLucideIcons,
 } from '@lucide/angular';
 
@@ -301,6 +312,17 @@ export const APP_ICONS = [
   LucidePause,
   LucideWifiOff,
   LucideSkipForward,
+  LucideShieldQuestionMark,
+  LucideMaximize2,
+  LucideMinimize2,
+  LucideGitMerge,
+  LucideListTree,
+  LucideNetwork,
+  LucideMessageSquareDiff,
+  LucideFolderSymlink,
+  LucideFileCheck,
+  LucideCloudUpload,
+  LucideLibrary,
 ];
 
 export function provideAppIcons(): Provider {

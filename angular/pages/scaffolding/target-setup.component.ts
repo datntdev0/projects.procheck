@@ -5,42 +5,56 @@ import { IconComponent } from '@components/icon/icon.component';
 import type { ScaffoldingTarget } from '@features/projects/scaffolding.model';
 import { TranslatePipe } from '@shared/i18n/translate.pipe';
 
-/** Where the scaffold is built: link an existing repository or create one; shows the prepared worktree. */
+/** Where the scaffold is built (`repoHTML` in _proto/scaffolding/screens/scaffolding.js): create or link a repository, then its branch, worktree and checks. */
 @Component({
   selector: 'pc-target-setup',
   imports: [ButtonComponent, IconComponent, TranslatePipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { class: 'panel sc-target', 'data-testid': 'sc-target' },
+  host: { class: 'ps', 'data-testid': 'sc-target' },
   template: `
-    <div class="panel-head">
-      <div class="grow">
-        <h4>{{ 'sc.tg.title' | t }}</h4>
-        <div class="text-xs text-subtle">{{ 'sc.tg.d' | t }}</div>
-      </div>
-    </div>
+    <h5>{{ 'sc.tg.title' | t }}</h5>
     @if (target(); as current) {
-      <dl class="sc-target-info" data-testid="sc-target-info">
+      <dl class="kv2" data-testid="sc-target-info">
         <dt>{{ 'sc.tg.repo' | t }}</dt>
-        <dd class="mono">{{ current.path }}</dd>
+        <dd><code>{{ current.path }}</code></dd>
         <dt>{{ 'sc.tg.branch' | t }}</dt>
-        <dd class="mono">{{ current.branch }} ← {{ current.base }}</dd>
+        <dd><code>{{ current.branch }}</code> ← <code>{{ current.base }}</code></dd>
         <dt>{{ 'sc.tg.worktree' | t }}</dt>
-        <dd class="mono">{{ current.worktree }}</dd>
+        <dd><code>{{ current.worktree }}</code></dd>
       </dl>
-      @if (current.dirty) {
-        <div class="sc-target-warn text-xs"><pc-icon name="triangle-alert" [size]="14" />{{ 'sc.tg.dirty' | t }}</div>
-      }
-    } @else if (!locked()) {
-      <div class="sc-target-pick">
-        <input type="text" class="mono" data-testid="sc-target-path" [placeholder]="'sc.tg.path.ph' | t" [value]="path()" (input)="path.set(text($event))" />
-        <button pcButton size="sm" type="button" data-testid="sc-target-link" [disabled]="!path().trim() || busy()" (click)="link.emit(path().trim())">
-          <pc-icon name="link" />{{ 'sc.tg.link' | t }}
-        </button>
-        <span class="text-xs text-subtle">{{ 'sc.tg.or' | t }}</span>
-        <button pcButton variant="primary" size="sm" type="button" data-testid="sc-target-create" [disabled]="busy()" (click)="create.emit()">
-          <pc-icon name="plus" />{{ 'sc.tg.create' | t }}
-        </button>
+      <div class="sc-checks">
+        <div class="chk ok">
+          <pc-icon name="circle-check" [size]="16" />
+          <div class="grow">{{ 'sc.tg.git' | t }}@if (current.kind === 'new') {<small>{{ 'sc.tg.git.new' | t }}</small>}</div>
+        </div>
+        <div class="chk" [class]="current.kind === 'existing' ? 'warn' : 'ok'">
+          <pc-icon [name]="current.kind === 'existing' ? 'triangle-alert' : 'circle-check'" [size]="16" />
+          <div class="grow">
+            {{ (current.kind === 'existing' ? 'sc.tg.existing' : 'sc.tg.empty') | t }}
+            @if (current.kind === 'existing') {<small>{{ 'sc.tg.existing.d' | t }}</small>}
+          </div>
+        </div>
+        @if (current.dirty) {
+          <div class="chk warn">
+            <pc-icon name="triangle-alert" [size]="16" />
+            <div class="grow">{{ 'sc.tg.dirty' | t }}</div>
+          </div>
+        }
       </div>
+    } @else {
+      <p class="text-sm sc-target-d">{{ 'sc.tg.d' | t }}</p>
+      @if (!locked()) {
+        <div class="sc-target-pick">
+          <button pcButton variant="primary" size="sm" type="button" data-testid="sc-target-create" [disabled]="busy()" (click)="create.emit()">
+            <pc-icon name="folder-plus" />{{ 'sc.tg.create' | t }}
+          </button>
+          <span class="text-xs text-subtle">{{ 'sc.tg.or' | t }}</span>
+          <input type="text" class="input mono" data-testid="sc-target-path" [placeholder]="'sc.tg.path.ph' | t" [value]="path()" (input)="path.set(text($event))" />
+          <button pcButton size="sm" type="button" data-testid="sc-target-link" [disabled]="!path().trim() || busy()" (click)="link.emit(path().trim())">
+            <pc-icon name="folder-symlink" />{{ 'sc.tg.link' | t }}
+          </button>
+        </div>
+      }
     }
   `,
 })

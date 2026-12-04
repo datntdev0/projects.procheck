@@ -129,10 +129,14 @@ test('the Design stage starts from inputs the user picks among the Initial docum
   await scaffolding.open();
 
   await expect(scaffolding.inputs).toBeVisible();
-  await expect(scaffolding.input('artifacts/initial/scope/scope.md')).not.toBeChecked();
+  await expect(scaffolding.inputs.getByTestId('sc-inputs-empty')).toBeVisible();
   await expect(scaffolding.inputsStart).toBeDisabled();
-  await scaffolding.input('artifacts/initial/scope/scope.md').check();
+  await scaffolding.addInputs('artifacts/initial/scope/scope.md');
+  await expect(scaffolding.input('artifacts/initial/scope/scope.md')).toContainText('scope.md');
+  await expect(scaffolding.inputs.getByTestId('sc-inputs-count')).toContainText('1 selected');
   await expect(scaffolding.inputsStart).toBeEnabled();
+  await scaffolding.input('artifacts/initial/scope/scope.md').getByTestId('sc-input-remove').click();
+  await expect(scaffolding.inputsStart).toBeDisabled();
 });
 
 test('the Design document is reviewed beside its session, and approving it opens the Plan stage', async ({ app, ui, sandbox }) => {
@@ -167,6 +171,42 @@ test('the Design document is reviewed beside its session, and approving it opens
   const log = execFileSync('git', ['log', '--format=%s'], { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: gitPath() } });
   expect(log).toContain('scaffolding/design: approved');
   expect(readFileSync(path.join(dir, '.gitignore'), 'utf8')).toContain('.procheck/chats/');
+});
+
+test('the Design document shows the services, the diagram, the codebase tree and the decisions the agent wrote', async ({ app, ui, sandbox }) => {
+  const dir = seedProject(sandbox, { manifest: { phase: 'release', documentLanguage: 'en' }, settings: SCOPE_SETTINGS });
+  const chat = { id: 'c1', title: 'scaffolding/design', agent: 'claude', projectId: PROJECT_ID, createdAt: AT, updatedAt: AT, messageCount: 1 };
+  writeFiles(dir, {
+    'artifacts/scaffolding/architecture-overview.md': '# Architecture overview\n',
+    'artifacts/scaffolding/design.json': JSON.stringify({
+      context: 'A modular monolith.',
+      services: [{ catalog: 'Billing', service: 'billing-api', tech: 'Fastify', description: 'Invoices and payments' }],
+      codebase: [
+        { path: 'apps/', description: 'Deployables' },
+        { path: 'apps/billing-api/', stack: 'TypeScript', description: 'The billing service', state: 'new' },
+      ],
+      constraints: ['Runs on one VM'],
+      decisions: [{ question: 'How is it deployed?', chosen: 'A monolith', notChosen: ['Microservices'], recommended: true, round: 1 }],
+    }),
+    'artifacts/scaffolding/component-diagram.svg': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 60"><rect x="4" y="4" width="120" height="40" rx="8" fill="#EEF5FF" stroke="#006AFE"/></svg>',
+    '.procheck/scaffolding.json': JSON.stringify({ stage: 'design', stages: { design: { session: 'c1', inputs: ['sources/brief.md'], rounds: 1 } } }),
+    '.procheck/chats/scaffolding/index.json': JSON.stringify({ version: 1, chats: [chat] }),
+    '.procheck/chats/scaffolding/c1.jsonl': message('m1', 'user', 'Kickoff brief'),
+  });
+  await app.restart();
+  const { overview, scaffolding } = ui;
+  await overview.open(PROJECT_ID);
+  await scaffolding.open();
+
+  await expect(scaffolding.reviewDoc).toContainText('A modular monolith.');
+  await expect(app.page.getByTestId('sc-design-services')).toContainText('Invoices and payments');
+  await expect(app.page.getByTestId('sc-design-services')).toContainText('billing-api · Fastify');
+  await expect(app.page.getByTestId('sc-design-diagram').locator('img')).toHaveAttribute('src', /^data:image\/svg\+xml/);
+  await expect(app.page.getByTestId('sc-design-codebase')).toContainText('└── billing-api/');
+  await expect(app.page.getByTestId('sc-design-codebase')).toContainText('# The billing service · TypeScript · new');
+  await expect(app.page.getByTestId('sc-decisions-made')).toContainText('Not chosen: Microservices');
+  await expect(app.page.getByTestId('sc-inputs-used')).toContainText('brief.md');
+  await expect(app.page.getByTestId('sc-review-history')).toContainText('Draft');
 });
 
 function gitPath(): string {
@@ -230,7 +270,13 @@ test('the Plan stage builds in a new repository worktree and blocks a plan whose
     await expect(app.page.getByTestId('sc-plan-task-1')).toContainText('docs/readme.md');
     await expect(app.page.getByTestId('sc-plan-issues')).toContainText('1.1 and 1.2 both own docs/');
     await app.page.getByTestId('sc-env-recheck').click();
-    await expect(app.page.getByTestId('sc-env-Bazel')).toContainText('Check it yourself');
+    const bazel = app.page.getByTestId('sc-env-Bazel');
+    await expect(bazel).toContainText('Check it yourself');
+    await bazel.getByTestId('sc-env-confirm').click();
+    await expect(bazel).toContainText('Checked by you');
+    expect(readJson<{ confirmedTools: string[] }>(path.join(dir, '.procheck', 'scaffolding.json')).confirmedTools).toEqual(['Bazel']);
+    await bazel.getByTestId('sc-env-unconfirm').click();
+    await expect(bazel).toContainText('Check it yourself');
     await scaffolding.approve.click();
     await expect(app.page.getByText('plan.json is missing or has issues')).toBeVisible();
     await expect(scaffolding.stage('plan')).toHaveClass(/is-current/);
@@ -307,23 +353,25 @@ test('the Build stage shows the run of the approved plan: its tasks, its agents 
 
   await test.step('tasks carry their state and commit', async () => {
     await expect(scaffolding.buildTasks).toHaveCount(2);
-    await expect(scaffolding.buildTasks.first()).toContainText('Done');
+    await expect(scaffolding.buildTasks.first()).toHaveAttribute('data-state', 'done');
     await expect(scaffolding.buildTasks.first().getByTestId('build-task-sha')).toHaveText('abc1234');
-    await expect(scaffolding.buildTasks.nth(1)).toContainText('Running');
+    await expect(scaffolding.buildTasks.nth(1)).toHaveAttribute('data-state', 'running');
   });
 
-  await test.step('each agent shows its log, with the policy decisions and their reasons', async () => {
+  await test.step('each agent has its own pane with its log, the policy decisions and their reasons', async () => {
     await expect(app.page.getByTestId('build-agent')).toHaveCount(3);
-    await scaffolding.buildAgent('1.1').click();
-    await expect(scaffolding.buildAgentPanel).toContainText('Started as builder · apps/web/');
-    await expect(scaffolding.buildAgentPanel).toContainText('Write allowed by policy');
-    await expect(scaffolding.buildAgentPanel).toContainText('Bash denied by policy');
-    await expect(scaffolding.buildAgentPanel).toContainText('Procheck commits each task for you.');
-    await expect(scaffolding.buildAgentPanel).toContainText('The web app is laid out.');
+    const builder = scaffolding.buildAgent('1.1');
+    await expect(builder).toContainText('Started as builder · apps/web/');
+    await expect(builder).toContainText('Write allowed by policy');
+    await expect(builder).toContainText('Bash denied by policy');
+    await expect(builder).toContainText('Procheck commits each task for you.');
+    await expect(builder).toContainText('The web app is laid out.');
+    await expect(builder.getByTestId('build-agent-state')).toContainText('Done');
+    await expect(scaffolding.buildAgent('2.1').getByTestId('build-agent-state')).toContainText('Stopped');
     await expect(app.page.getByTestId('build-agent-input')).toHaveCount(0);
-    await scaffolding.buildAgent('master').click();
-    await expect(scaffolding.buildAgentPanel).toContainText('Task 1 verified');
-    await expect(scaffolding.buildAgentPanel).toContainText('Task 1 committed as abc1234');
+    const master = scaffolding.buildAgent('master');
+    await expect(master).toContainText('Task 1 verified');
+    await expect(master).toContainText('Task 1 committed as abc1234');
   });
 });
 

@@ -1,7 +1,10 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 
 import { PhaseChipComponent } from '@components/badge/phase-chip.component';
+import { ButtonComponent } from '@components/button/button.component';
 import { EmptyStateComponent } from '@components/empty-state/empty-state.component';
+import { IconComponent } from '@components/icon/icon.component';
+import { ToastService } from '@components/toast/toast.service';
 import { ArtifactsStore } from '@features/projects/artifacts.store';
 import { ProjectsService } from '@features/projects/projects.service';
 import { DOCUMENT_STAGES, RUN_STAGES, ScaffoldingStageId, ScaffoldingView, isStageId } from '@features/projects/scaffolding.model';
@@ -17,7 +20,6 @@ import { emptySteps, phasePercent, toInitialSteps } from '../initial-phase/initi
 import { ProjectGateComponent } from '../project/project-gate.component';
 import { BuildStageComponent } from './build-stage.component';
 import { DocumentStageComponent } from './document-stage.component';
-import { HandoffComponent } from './handoff.component';
 import { ScaffoldingLockedComponent } from './scaffolding-locked.component';
 import { STAGE_ICON, activeStage, stageState } from './scaffolding-stages';
 import { StageStripComponent } from './stage-strip.component';
@@ -27,7 +29,7 @@ export const STAGE_PARAM = 'stage';
 /** Scaffolding phase (ported from _proto/scaffolding/screens/scaffolding.js): locked until the Initial phase is signed off, then one stage at a time. */
 @Component({
   selector: 'pc-scaffolding-page',
-  imports: [BuildStageComponent, DocumentStageComponent, HandoffComponent, EmptyStateComponent, PhaseChipComponent, ProjectGateComponent, ScaffoldingLockedComponent, StageStripComponent, TranslatePipe],
+  imports: [BuildStageComponent, ButtonComponent, DocumentStageComponent, EmptyStateComponent, IconComponent, PhaseChipComponent, ProjectGateComponent, ScaffoldingLockedComponent, StageStripComponent, TranslatePipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(window:focus)': 'onWindowFocus()' },
   template: `
@@ -46,9 +48,13 @@ export const STAGE_PARAM = 'stage';
                   <h1 class="mt-2">{{ 'sc.title' | t }}</h1>
                   <div class="subtitle">{{ 'sc.sub' | t }}</div>
                 </div>
+                <div class="actions">
+                  <button pcButton type="button" data-testid="scaffolding-terminal" (click)="openTerminal(current.id)"><pc-icon name="terminal" />{{ 'sc.open.terminal' | t }}</button>
+                  <button pcButton type="button" data-testid="scaffolding-vscode" (click)="openInVsCode(current.id)"><pc-icon name="code-xml" />{{ 'ws.vscode' | t }}</button>
+                </div>
               </header>
 
-              <pc-stage-strip [projectId]="current.id" [stage]="state.stage" [active]="stage" />
+              <pc-stage-strip [projectId]="current.id" [view]="state" [active]="stage" />
 
               <div class="tab-panel" role="tabpanel" [attr.data-testid]="'scaffolding-panel-' + stage">
                 @if (documentStage(); as stageView) {
@@ -59,15 +65,15 @@ export const STAGE_PARAM = 'stage';
                     [agent]="state.agent ?? 'claude'"
                     [target]="state.target"
                     [plan]="state.plan"
+                    [design]="state.design"
+                    [diagram]="state.diagram"
+                    [language]="current.manifest.documentLanguage"
                     [environment]="state.environment"
                     (viewChange)="view.set($event)"
                     (turnEnded)="load(current.id)"
                   />
                 } @else if (runStage(); as stageView) {
-                  @if (stageView.id === 'verify' && state.handoff) {
-                    <pc-handoff [handoff]="state.handoff" />
-                  }
-                  <pc-build-stage [projectId]="current.id" [stage]="stageView" [plan]="state.plan" (changed)="load(current.id)" (viewChange)="view.set($event)" />
+                  <pc-build-stage [projectId]="current.id" [stage]="stageView" [view]="state" (changed)="load(current.id)" (viewChange)="view.set($event)" />
                 } @else {
                   <pc-empty-state [icon]="stageIcon[stage]" [title]="'sc.stage.' + stage | t" [description]="stageDescription(stage)" />
                 }
@@ -84,6 +90,7 @@ export class ScaffoldingPageComponent {
   private readonly artifacts = inject(ArtifactsStore);
   private readonly projects = inject(ProjectsService);
   private readonly i18n = inject(I18nService);
+  private readonly toast = inject(ToastService);
   private readonly projectId = injectCurrentProjectId();
   private readonly stageParam = injectRouteParam(STAGE_PARAM);
 
@@ -131,6 +138,22 @@ export class ScaffoldingPageComponent {
 
   protected stageDescription(stage: ScaffoldingStageId): string {
     return `${this.i18n.t(`sc.stage.${stage}.d` as TranslationKey)} ${this.i18n.t('sc.soon')}`;
+  }
+
+  protected async openTerminal(id: string): Promise<void> {
+    try {
+      await this.service.openTerminal(id);
+    } catch {
+      this.toast.show(this.i18n.t('sc.open.terminal.failed'), { icon: 'circle-alert', tone: 'danger' });
+    }
+  }
+
+  protected async openInVsCode(id: string): Promise<void> {
+    try {
+      await this.service.openInVsCode(id);
+    } catch {
+      this.toast.show(this.i18n.t('ws.vscode.failed'), { icon: 'circle-alert', tone: 'danger', duration: 6000 });
+    }
   }
 
   protected async load(id: string): Promise<void> {

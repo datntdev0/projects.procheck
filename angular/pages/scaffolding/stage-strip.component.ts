@@ -1,14 +1,15 @@
-import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
 import { BadgeComponent } from '@components/badge/badge.component';
 import { IconComponent } from '@components/icon/icon.component';
-import { STAGES, ScaffoldingStage, ScaffoldingStageId } from '@features/projects/scaffolding.model';
+import { BuildService } from '@features/projects/build.service';
+import { STAGES, ScaffoldingStageId, ScaffoldingView } from '@features/projects/scaffolding.model';
 import { TranslatePipe } from '@shared/i18n/translate.pipe';
 
-import { STAGE_BADGE, stageState } from './scaffolding-stages';
+import { stageState, stageSummary } from './scaffolding-stages';
 
-/** The four stages of Scaffolding as tabs (`stripHTML` in _proto/scaffolding/screens/scaffolding.js); later ones stay locked. */
+/** The four stages of Scaffolding as tabs (`stripHTML` in _proto/scaffolding/screens/scaffolding.js), each with where it stands; later ones stay locked. */
 @Component({
   selector: 'pc-stage-strip',
   imports: [BadgeComponent, IconComponent, RouterLink, TranslatePipe],
@@ -33,21 +34,29 @@ import { STAGE_BADGE, stageState } from './scaffolding-stages';
               }
             </span>
             <b>{{ 'sc.stage.' + item.id | t }}</b>
-            @if (item.state !== 'locked') {
-              <pc-badge [tone]="badge[item.state]">{{ 'sc.state.' + item.state | t }}</pc-badge>
+            @if (item.summary.badge; as badge) {
+              <pc-badge [tone]="badge.tone" [attr.data-testid]="'scaffolding-stage-badge-' + item.id">{{ badge.key | t: badge.params }}</pc-badge>
             }
           </span>
-          <span class="meta">{{ 'sc.stage.' + item.id + (item.state === 'locked' ? '.after' : '.meta') | t }}</span>
+          <span class="meta">{{ item.summary.meta.key | t: item.summary.meta.params }}</span>
         </a>
       }
     </nav>
   `,
 })
 export class StageStripComponent {
+  private readonly builds = inject(BuildService);
+
   readonly projectId = input.required<string>();
-  readonly stage = input.required<ScaffoldingStage>();
+  readonly view = input.required<ScaffoldingView>();
   readonly active = input.required<ScaffoldingStageId>();
 
-  protected readonly badge = STAGE_BADGE;
-  protected readonly items = computed(() => STAGES.map((id) => ({ id, state: stageState(this.stage(), id) })));
+  protected readonly items = computed(() => {
+    const view = this.view();
+    const snapshots = this.builds.snapshots();
+    return STAGES.map((id) => {
+      const session = view.stages.find((s) => s.id === id)?.session;
+      return { id, state: stageState(view.stage, id), summary: stageSummary(view, id, session ? (snapshots[session] ?? null) : null) };
+    });
+  });
 }

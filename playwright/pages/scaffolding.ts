@@ -17,7 +17,6 @@ export class ScaffoldingPage {
   readonly buildStart: Locator;
   readonly buildStatus: Locator;
   readonly buildTasks: Locator;
-  readonly buildAgentPanel: Locator;
 
   constructor(private readonly page: Page) {
     this.root = page.getByTestId('scaffolding-page');
@@ -35,7 +34,6 @@ export class ScaffoldingPage {
     this.buildStart = page.getByTestId('build-start');
     this.buildStatus = page.getByTestId('build-status');
     this.buildTasks = page.getByTestId('build-task');
-    this.buildAgentPanel = page.getByTestId('build-agent-panel');
   }
 
   async open(): Promise<void> {
@@ -52,7 +50,13 @@ export class ScaffoldingPage {
   }
 
   input(path: string): Locator {
-    return this.inputs.locator(`input[data-path="${path}"]`);
+    return this.inputs.locator(`[data-testid="sc-input"][data-path="${path}"]`);
+  }
+
+  async addInputs(...paths: string[]): Promise<void> {
+    await this.inputs.getByTestId('sc-inputs-add').click();
+    for (const path of paths) await this.page.locator(`[data-testid="sc-in-pick-row"][data-path="${path}"] input`).check();
+    await this.page.getByTestId('sc-in-pick-apply').click();
   }
 
   buildAgent(name: string): Locator {

@@ -44,6 +44,18 @@ export class ScaffoldingService {
     return this.ipc.invoke<ScaffoldingView>('projects_scaffolding_recheck', { id });
   }
 
+  confirmTool(id: string, tool: string, confirmed: boolean): Promise<ScaffoldingView> {
+    return this.ipc.invoke<ScaffoldingView>('projects_scaffolding_confirm_tool', { id, tool, confirmed });
+  }
+
+  openTerminal(id: string): Promise<void> {
+    return this.ipc.invoke<void>('projects_scaffolding_open_terminal', { id });
+  }
+
+  openInVsCode(id: string): Promise<void> {
+    return this.ipc.invoke<void>('projects_scaffolding_open_in_vscode', { id });
+  }
+
   document(id: string, stage: ScaffoldingStageId): Promise<StageDocument> {
     return this.ipc.invoke<StageDocument>('projects_scaffolding_document', { id, stage });
   }
