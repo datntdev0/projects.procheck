@@ -4,6 +4,7 @@ import { Router } from '@angular/router';
 import { BadgeComponent } from '@components/badge/badge.component';
 import { ButtonComponent } from '@components/button/button.component';
 import { IconComponent } from '@components/icon/icon.component';
+import { InputDirective } from '@components/form/input.directive';
 import { ToastService } from '@components/toast/toast.service';
 import { AGENT_NAMES } from '@features/agents/agents.service';
 import type { Answers, PermissionDecision } from '@features/asks/asks.model';
@@ -50,6 +51,7 @@ const STAGE_AGENT: Record<string, string> = { design: 'architect', plan: 'master
     DecisionsCardComponent,
     DecisionsMadeComponent,
     EnvironmentTableComponent,
+    InputDirective,
     IconComponent,
     InputsUsedComponent,
     PlanViewComponent,
@@ -89,7 +91,7 @@ const STAGE_AGENT: Record<string, string> = { design: 'architect', plan: 'master
             <h4>{{ 'sc.ds.title' | t }}</h4>
             <pc-badge tone="outline">{{ 'sc.as.not_started' | t }}</pc-badge>
             <div class="acts">
-              <button pcButton variant="ai-primary" type="button" data-testid="sc-inputs-start" [disabled]="starting() || !chosen().length" (click)="start(chosen())">
+              <button pcButton variant="ai-primary" type="button" data-testid="sc-inputs-start" [disabled]="starting() || !chosen().length" (click)="start(chosen(), notes())">
                 <pc-icon name="sparkles" />{{ 'sc.ds.start' | t }}
               </button>
             </div>
@@ -106,6 +108,19 @@ const STAGE_AGENT: Record<string, string> = { design: 'architect', plan: 'master
             <div class="ps">
               <pc-stage-inputs [projectId]="projectId()" [candidates]="candidates()" [sources]="sources()" [busy]="starting()" [(selected)]="chosen" (uploaded)="refresh()" />
             </div>
+          </div>
+          <div class="ps sc-notes">
+            <label for="sc-notes"><h5>{{ 'sc.ds.notes' | t }}</h5></label>
+            <textarea
+              pcInput
+              id="sc-notes"
+              rows="3"
+              data-testid="sc-design-notes"
+              [placeholder]="'sc.ds.notes.ph' | t"
+              [disabled]="starting()"
+              [value]="notes()"
+              (input)="notes.set(textOf($event))"
+            ></textarea>
           </div>
         </section>
       }
@@ -218,6 +233,7 @@ export class DocumentStageComponent {
   protected readonly approving = signal(false);
   protected readonly preparing = signal(false);
   protected readonly checking = signal(false);
+  protected readonly notes = signal('');
   protected readonly expanded = signal(false);
   protected readonly sources = signal<SourceRecord[]>([]);
   protected readonly documentVersion = signal(0);
@@ -281,10 +297,14 @@ export class DocumentStageComponent {
     });
   }
 
-  protected async start(inputs: string[]): Promise<void> {
+  protected textOf(event: Event): string {
+    return (event.target as HTMLTextAreaElement).value;
+  }
+
+  protected async start(inputs: string[], notes: string | null = null): Promise<void> {
     this.starting.set(true);
     try {
-      const view = await this.service.start(this.projectId(), this.stage().id, inputs);
+      const view = await this.service.start(this.projectId(), this.stage().id, inputs, notes?.trim() || null);
       this.viewChange.emit(view);
       const session = view.stages.find((s) => s.id === this.stage().id)?.session;
       if (session) await this.run(session, null);

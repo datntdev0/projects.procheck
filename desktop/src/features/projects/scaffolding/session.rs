@@ -12,7 +12,7 @@ use serde::Serialize;
 use super::prompt::{self, KickoffInput};
 use super::target::{self, Target};
 use super::{environment, plan, preparation};
-use super::state::{self, Approval};
+use super::state::{self, Approval, StageRecord};
 use super::{SCAFFOLDING_DIR, ScaffoldingError, Stage, document_version, require_open};
 use crate::agents::asks::AskBroker;
 use crate::agents::registry::HostRegistry;
@@ -72,7 +72,7 @@ pub struct StageDocument {
 }
 
 /// Opens the session of a document stage with the inputs the user chose.
-pub fn start(ctx: &StageContext<'_>, project_id: &str, stage: Stage, chosen: &[String]) -> Result<(), ScaffoldingError> {
+pub fn start(ctx: &StageContext<'_>, project_id: &str, stage: Stage, chosen: &[String], notes: Option<&str>) -> Result<(), ScaffoldingError> {
     let loaded = open_stage(ctx.registry, project_id, stage)?;
     if state::read(&loaded.dirs)?.record(stage).session.is_some() {
         return Err(ScaffoldingError::InvalidStage);
@@ -89,6 +89,7 @@ pub fn start(ctx: &StageContext<'_>, project_id: &str, stage: Stage, chosen: &[S
     state::update_record(&loaded.dirs, stage, |record| {
         record.session = Some(chat.id.clone());
         record.inputs = inputs;
+        record.notes = notes.map(str::trim).filter(|n| !n.is_empty()).map(str::to_owned);
     })?;
     history::ensure(&loaded.dirs)?;
     history::commit(&loaded.dirs, &[STATE_FILE], &format!("scaffolding/{}: inputs", stage.key()), &[("Procheck-By", "user")])?;
@@ -111,7 +112,7 @@ pub fn send(
     let store = ctx.stores.open(&loaded.dirs)?;
     let message = match text {
         Some(text) => text.to_owned(),
-        None if store.get(&session)?.message_count == 0 => kickoff(&loaded, stage, &record.inputs, state.target.as_ref())?,
+        None if store.get(&session)?.message_count == 0 => kickoff(&loaded, stage, &record, state.target.as_ref())?,
         None => return Err(ScaffoldingError::InvalidStage),
     };
 
@@ -194,7 +195,7 @@ fn open_stage(registry: &ProjectRegistry, project_id: &str, stage: Stage) -> Res
     Ok(loaded)
 }
 
-fn kickoff(loaded: &Loaded, stage: Stage, inputs: &[String], target: Option<&Target>) -> Result<String, ScaffoldingError> {
+fn kickoff(loaded: &Loaded, stage: Stage, record: &StageRecord, target: Option<&Target>) -> Result<String, ScaffoldingError> {
     let language = loaded.manifest.document_language.ok_or(artifacts::ArtifactsError::NotSupported)?;
     let phase = scaffolding_customization(loaded)?;
     let previous: Vec<String> = super::STAGES[..stage.index()]
@@ -208,7 +209,8 @@ fn kickoff(loaded: &Loaded, stage: Stage, inputs: &[String], target: Option<&Tar
         client: loaded.manifest.client.as_deref(),
         phase,
         stage,
-        inputs,
+        inputs: &record.inputs,
+        notes: record.notes.as_deref(),
         previous: &previous,
         target,
     }))

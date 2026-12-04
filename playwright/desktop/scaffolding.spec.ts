@@ -120,7 +120,7 @@ function message(id: string, role: 'user' | 'assistant', text: string): string {
   return JSON.stringify({ id, role, at: AT, text, status: 'complete', error: null, items: [] });
 }
 
-test('the Design stage starts from inputs the user picks among the Initial documents', async ({ app, ui, sandbox }) => {
+test('the Design stage starts from inputs the user picks among the Initial documents and the notes they add', async ({ app, ui, sandbox }) => {
   const dir = seedProject(sandbox, { manifest: { phase: 'release', documentLanguage: 'en' }, settings: SCOPE_SETTINGS });
   writeFiles(dir, { 'artifacts/initial/scope/scope.md': '# Scope\n' });
   await app.restart();
@@ -137,6 +137,12 @@ test('the Design stage starts from inputs the user picks among the Initial docum
   await expect(scaffolding.inputsStart).toBeEnabled();
   await scaffolding.input('artifacts/initial/scope/scope.md').getByTestId('sc-input-remove').click();
   await expect(scaffolding.inputsStart).toBeDisabled();
+
+  await scaffolding.addInputs('artifacts/initial/scope/scope.md');
+  await app.page.getByTestId('sc-design-notes').fill('  Keep it to one VM.  ');
+  await scaffolding.inputsStart.click();
+  const state = path.join(dir, '.procheck', 'scaffolding.json');
+  await expect.poll(() => readJson<{ stages: { design?: { notes?: string } } }>(state).stages.design?.notes).toBe('Keep it to one VM.');
 });
 
 test('the Design document is reviewed beside its session, and approving it opens the Plan stage', async ({ app, ui, sandbox }) => {

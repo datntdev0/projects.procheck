@@ -43,6 +43,9 @@ impl State {
 pub struct StageRecord {
     pub session: Option<String>,
     pub inputs: Vec<String>,
+    /// What the user added for the agent when starting the stage.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
     pub rounds: u32,
     pub approved: Option<Approval>,
 }

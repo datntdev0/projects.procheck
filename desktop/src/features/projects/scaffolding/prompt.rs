@@ -28,6 +28,7 @@ struct Words {
     none: &'static str,
     template: &'static str,
     no_template: &'static str,
+    notes: &'static str,
     stages: [&'static str; 4],
 }
 
@@ -35,6 +36,7 @@ const VI: Words = Words {
     none: "(chưa có)",
     template: "Theo cấu trúc của mẫu .procheck/templates/{file}.",
     no_template: "Không có mẫu: hãy tự chọn cấu trúc phù hợp.",
+    notes: "## Ghi chú thêm của người dùng\n\n{notes}",
     stages: ["Thiết kế", "Lập kế hoạch", "Xây dựng", "Kiểm chứng"],
 };
 
@@ -42,6 +44,7 @@ const EN: Words = Words {
     none: "(none)",
     template: "Follow the structure of the template .procheck/templates/{file}.",
     no_template: "No template: choose a fitting structure.",
+    notes: "## Additional notes from the user\n\n{notes}",
     stages: ["Design", "Plan", "Build", "Verify"],
 };
 
@@ -52,6 +55,7 @@ pub struct KickoffInput<'a> {
     pub phase: &'a ScaffoldingCustomization,
     pub stage: Stage,
     pub inputs: &'a [String],
+    pub notes: Option<&'a str>,
     pub previous: &'a [String],
     pub target: Option<&'a Target>,
 }
@@ -61,11 +65,13 @@ pub fn kickoff(input: &KickoffInput<'_>) -> String {
         DocumentLanguage::Vi => (&VI, TEMPLATE_VI, PLAN_VI, DESIGN_VI),
         DocumentLanguage::En => (&EN, TEMPLATE_EN, PLAN_EN, DESIGN_EN),
     };
-    let extra = match (input.stage, input.target) {
+    let stage_extra = match (input.stage, input.target) {
         (Stage::Plan, Some(target)) => section(&fill(plan, &[("worktree", &target.worktree), ("branch", &target.branch), ("base", &target.base)])),
         (Stage::Design, _) => section(design),
         _ => String::new(),
     };
+    let notes = input.notes.map(|n| section(&fill(words.notes, &[("notes", n.trim())]))).unwrap_or_default();
+    let extra = format!("{stage_extra}{notes}");
     let customization = input.phase.stages.iter().find(|s| s.id == input.stage.key());
     let template_line = match customization.and_then(|s| s.template.as_ref()) {
         Some(t) => fill(words.template, &[("file", &t.file)]),
@@ -163,10 +169,12 @@ mod tests {
             phase: &phase,
             stage: Stage::Design,
             inputs: &inputs,
+            notes: Some("Keep it to one VM."),
             previous: &[],
             target: None,
         });
         assert!(prompt.contains("## Current stage: Design"));
+        assert!(prompt.contains("## Additional notes from the user\n\nKeep it to one VM.\n\n## Rules"));
         assert!(prompt.contains("Write artifacts/scaffolding/architecture-overview.md."));
         assert!(prompt.contains(".procheck/templates/scaffolding/design.md"));
         assert!(prompt.contains("- artifacts/initial/scope/scope.md\n- sources/brief.md"));
@@ -195,6 +203,7 @@ mod tests {
             phase: &phase,
             stage: Stage::Plan,
             inputs: &[],
+            notes: None,
             previous: &previous,
             target: Some(&target),
         });

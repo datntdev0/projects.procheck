@@ -277,3 +277,9 @@
 .in-pick .nm small { display: block; font-size: var(--text-xs); color: var(--fg-subtle); }
 .in-none { padding: var(--space-4) 0; font-size: var(--text-sm); color: var(--fg-subtle); text-align: center; }
 .in-pick-sum { margin-top: var(--space-3); font-size: var(--text-xs); color: var(--fg-subtle); }
+
+.sc-stage .sc-notes {
+  border-top: 1px solid var(--border-subtle);
+  label { display: block; }
+  textarea { width: 100%; resize: vertical; min-height: 72px; }
+}

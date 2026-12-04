@@ -27,8 +27,8 @@ export class ScaffoldingService {
     return this.ipc.invoke<ScaffoldingView>('projects_scaffolding_get', { id });
   }
 
-  start(id: string, stage: ScaffoldingStageId, inputs: string[]): Promise<ScaffoldingView> {
-    return this.ipc.invoke<ScaffoldingView>('projects_scaffolding_start', { id, stage, inputs });
+  start(id: string, stage: ScaffoldingStageId, inputs: string[], notes: string | null = null): Promise<ScaffoldingView> {
+    return this.ipc.invoke<ScaffoldingView>('projects_scaffolding_start', { id, stage, inputs, notes });
   }
 
   approve(id: string, stage: ScaffoldingStageId): Promise<ScaffoldingView> {

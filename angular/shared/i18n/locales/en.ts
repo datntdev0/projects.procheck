@@ -1027,6 +1027,8 @@ export const en = {
   'sc.in.used': 'Used for {v}',
   'sc.in.need': 'Select at least one input to start the design.',
   'sc.ds.start': 'Start design',
+  'sc.ds.notes': 'Notes for the architect (optional)',
+  'sc.ds.notes.ph': 'Anything the inputs do not say: constraints, preferences, what to avoid…',
   'sc.rv.lang': 'Document language',
   'sc.rv.history': 'Review history',
   'sc.rv.st.draft': 'Draft',

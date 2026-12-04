@@ -1029,6 +1029,8 @@ export const vi: Translations = {
   'sc.in.used': 'Dùng cho {v}',
   'sc.in.need': 'Chọn ít nhất một đầu vào để bắt đầu thiết kế.',
   'sc.ds.start': 'Bắt đầu thiết kế',
+  'sc.ds.notes': 'Ghi chú cho architect (tuỳ chọn)',
+  'sc.ds.notes.ph': 'Những gì đầu vào chưa nói: ràng buộc, mong muốn, điều cần tránh…',
   'sc.rv.lang': 'Ngôn ngữ tài liệu',
   'sc.rv.history': 'Lịch sử review',
   'sc.rv.st.draft': 'Nháp',

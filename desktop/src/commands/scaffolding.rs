@@ -39,9 +39,15 @@ pub async fn projects_scaffolding_get<R: Runtime>(app: AppHandle<R>, id: String)
 }
 
 #[tauri::command]
-pub async fn projects_scaffolding_start<R: Runtime>(app: AppHandle<R>, id: String, stage: Stage, inputs: Vec<String>) -> CommandResult<ScaffoldingView> {
+pub async fn projects_scaffolding_start<R: Runtime>(
+    app: AppHandle<R>,
+    id: String,
+    stage: Stage,
+    inputs: Vec<String>,
+    notes: Option<String>,
+) -> CommandResult<ScaffoldingView> {
     blocking(move || {
-        with_context(&app, |ctx| session::start(ctx, &id, stage, &inputs))?;
+        with_context(&app, |ctx| session::start(ctx, &id, stage, &inputs, notes.as_deref()))?;
         view(&app, &id)
     })
     .await?
